@@ -958,7 +958,11 @@ class MainActivity : AppCompatActivity() {
             val md = java.security.MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
             var n: Int
-            while ((n = input.read(buf)) > 0) md.update(buf, 0, n)
+            while (true) {
+                n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
             input.close()
             md.digest()
         } catch (e: Exception) {
