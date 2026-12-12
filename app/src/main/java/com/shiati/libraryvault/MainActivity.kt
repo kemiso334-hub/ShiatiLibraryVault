@@ -954,12 +954,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun computeBookSha256(b: Book): ByteArray? {
         return try {
-            val in = openBookStream(b) ?: return null
+            val input = openBookStream(b) ?: return null
             val md = java.security.MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
             var n: Int
-            while ((n = in.read(buf)) > 0) md.update(buf, 0, n)
-            in.close()
+            while ((n = input.read(buf)) > 0) md.update(buf, 0, n)
+            input.close()
             md.digest()
         } catch (e: Exception) {
             null
@@ -1075,8 +1075,8 @@ class MainActivity : AppCompatActivity() {
         showProgress("جارٍ فحص ملف النسخة الاحتياطية...")
         io.execute {
             try {
-                val in = contentResolver.openInputStream(uri) ?: throw Exception("تعذر فتح الملف")
-                val info = VaultReader.readAndVerify(in, null)
+                val input = contentResolver.openInputStream(uri) ?: throw Exception("تعذر فتح الملف")
+                val info = VaultReader.readAndVerify(input, null)
                 if (!info.fullyValid) throw Exception(info.errorMessage ?: "فشل التحقق من النسخة")
                 if (info.entries.isEmpty() || info.fileCount == 0) {
                     runOnUiThread {
@@ -1118,9 +1118,9 @@ class MainActivity : AppCompatActivity() {
         }
         io.execute {
             try {
-                val in = contentResolver.openInputStream(uri)
-                if (in == null) throw Exception("تعذر فتح الملف")
-                val restored = VaultReader.restoreSelected(in, info.entries, selected, factory, null)
+                val input = contentResolver.openInputStream(uri)
+                if (input == null) throw Exception("تعذر فتح الملف")
+                val restored = VaultReader.restoreSelected(input, info.entries, selected, factory, null)
                 val batch = ArrayList<Book>()
                 for (i in selected) {
                     val e = info.entries[i]
