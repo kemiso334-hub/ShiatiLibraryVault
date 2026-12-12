@@ -1350,7 +1350,7 @@ public class PdfViewerActivity extends Activity implements PdfPageView.PageChang
         synchronized (this) {
             if (thumbRenderer != null || pdfPath == null) return;
             try {
-                thumbPfd = ParcelFileDescriptor.open(new File(pdfPath), ParcelFileDescriptor.MODE_READ_ONLY);
+                thumbPfd = ParcelFileDescriptor.open(resolvePdfFile(), ParcelFileDescriptor.MODE_READ_ONLY);
                 thumbRenderer = new PdfRenderer(thumbPfd);
             } catch (Exception ignored) {}
         }

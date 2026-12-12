@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 
 /**
@@ -65,6 +67,24 @@ public class PdfPageView extends View {
     private int pendingTransitionDir = 0;
 
     private Bitmap pageBitmap;
+
+    // Neighbour-page prefetch cache (prefetched pages only, never the page
+    // currently on screen): turning to a prefetched page is instant instead
+    // of waiting for a fresh render. Evicted bitmaps are recycled here
+    // because the cache owns them exclusively.
+    private ExecutorService prefetchExecutor;
+    private final LinkedHashMap<Integer, Bitmap> pageCache =
+            new LinkedHashMap<Integer, Bitmap>(4, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Integer, Bitmap> eldest) {
+                    if (size() > 3) {
+                        Bitmap b = eldest.getValue();
+                        if (b != null) b.recycle();
+                        return true;
+                    }
+                    return false;
+                }
+            };
     private final Matrix matrix = new Matrix();
 
     // Zoom/pan state. `scale` is absolute; `fitScale` is the value that
@@ -247,6 +267,15 @@ public class PdfPageView extends View {
         ExecutorService ex = renderExecutor;
         renderExecutor = null;
         if (ex != null) ex.shutdownNow();
+        ExecutorService pex = prefetchExecutor;
+        prefetchExecutor = null;
+        if (pex != null) pex.shutdownNow();
+        synchronized (pageCache) {
+            for (Bitmap b : pageCache.values()) {
+                if (b != null) b.recycle();
+            }
+            pageCache.clear();
+        }
         synchronized (renderLock) {
             if (renderer != null) {
                 try { renderer.close(); } catch (Exception ignored) {}
@@ -296,6 +325,35 @@ public class PdfPageView extends View {
 
     private void scheduleRender(float targetFactor, boolean preserveZoom) {
         if (pdfClosed || renderExecutor == null || renderer == null) return;
+        // Prefetched neighbour page at base resolution: swap instantly.
+        if (!preserveZoom && targetFactor <= BASE_RENDER_FACTOR * 1.05f) {
+            Bitmap cachedBmp;
+            synchronized (pageCache) { cachedBmp = pageCache.remove(pageIndex); }
+            if (cachedBmp != null) {
+                final Bitmap hitBmp = cachedBmp;
+                final int targetIdx = pageIndex;
+                renderGeneration++; // drop any in-flight stale renders
+                loadingPage = false;
+                uiHandler.post(new Runnable() {
+                    @Override public void run() {
+                        if (pdfClosed) { hitBmp.recycle(); return; }
+                        Bitmap old = pageBitmap;
+                        pageBitmap = hitBmp;
+                        pagePointW = Math.max(1, Math.round(hitBmp.getWidth() / BASE_RENDER_FACTOR));
+                        loadingPage = false;
+                        applyFitInstant();
+                        if (old != null && old != hitBmp) old.recycle();
+                        updateMatrix();
+                        invalidate();
+                        int dir = pendingTransitionDir;
+                        pendingTransitionDir = 0;
+                        if (dir != 0) startPageTransition(dir);
+                        schedulePrefetch(targetIdx);
+                    }
+                });
+                return;
+            }
+        }
         final int gen = ++renderGeneration;
         final int idx = pageIndex;
         final float factor = targetFactor;
@@ -376,8 +434,72 @@ public class PdfPageView extends View {
                 int dir = pendingTransitionDir;
                 pendingTransitionDir = 0;
                 if (dir != 0) startPageTransition(dir);
+                if (!preserveZoom && targetFactor <= BASE_RENDER_FACTOR * 1.05f) {
+                    schedulePrefetch(idx);
+                }
             }
         });
+    }
+
+    // Render the pages next to the current one at base resolution on a
+    // separate single thread (serialized with the main renderer through
+    // renderLock), so the next hard render never waits behind prefetches.
+    private void schedulePrefetch(final int centerIdx) {
+        if (pdfClosed || renderer == null || pageCount <= 0) return;
+        if (prefetchExecutor == null) {
+            prefetchExecutor = Executors.newSingleThreadExecutor();
+        }
+        final ExecutorService ex = prefetchExecutor;
+        final int gen = renderGeneration;
+        int[] targets = new int[]{centerIdx - 1, centerIdx + 1};
+        for (final int t : targets) {
+            if (t < 0 || t >= pageCount) continue;
+            synchronized (pageCache) {
+                if (pageCache.containsKey(t)) continue;
+            }
+            try {
+                ex.execute(new Runnable() {
+                    @Override public void run() { prefetchPage(gen, t); }
+                });
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void prefetchPage(int gen, int idx) {
+        Bitmap bmp = null;
+        synchronized (renderLock) {
+            if (pdfClosed || gen != renderGeneration || renderer == null) return;
+            PdfRenderer.Page pg = null;
+            try {
+                pg = renderer.openPage(idx);
+                int pw = Math.max(1, pg.getWidth());
+                int ph = Math.max(1, pg.getHeight());
+                int renderW = Math.max(1, Math.round(pw * BASE_RENDER_FACTOR));
+                int renderH = Math.max(1, Math.round(ph * BASE_RENDER_FACTOR));
+                while (renderW > MAX_BITMAP_DIM || renderH > MAX_BITMAP_DIM
+                        || (long) renderW * (long) renderH > MAX_BITMAP_PIXELS) {
+                    renderW = Math.max(1, (int) (renderW * 0.85f));
+                    renderH = Math.max(1, (int) (renderH * 0.85f));
+                }
+                bmp = Bitmap.createBitmap(renderW, renderH, Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(Color.WHITE);
+                Matrix rm = new Matrix();
+                rm.postScale((float) renderW / pw, (float) renderH / ph);
+                pg.render(bmp, null, rm, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            } catch (Exception e) {
+                if (bmp != null) { bmp.recycle(); bmp = null; }
+            } finally {
+                if (pg != null) { try { pg.close(); } catch (Exception ignored) {} }
+            }
+        }
+        if (bmp == null) return;
+        synchronized (pageCache) {
+            if (pdfClosed || gen != renderGeneration || pageCache.containsKey(idx)) {
+                bmp.recycle();
+                return;
+            }
+            pageCache.put(idx, bmp);
+        }
     }
 
     private float marginPx() {
