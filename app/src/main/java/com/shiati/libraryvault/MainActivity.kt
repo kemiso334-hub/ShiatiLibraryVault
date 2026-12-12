@@ -1235,39 +1235,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun importVaultFlow(uri: Uri) {
-        showProgress("جارٍ فحص ملف النسخة الاحتياطية...")
+        // استعادة سريعة بتمريرة واحدة: لا قراءة تحقق مسبقة كاملة (كانت تقرأ النسخة
+        // مرتين وتضاعف زمنها على النسخ الكبيرة 10-100GB). التحقق من بصمة كل ملف
+        // يتم أثناء كتابته في restoreAll.
+        showProgress("جارٍ استعادة النسخة الاحتياطية...")
         io.execute {
             try {
-                val input = contentResolver.openInputStream(uri) ?: throw Exception("تعذر فتح الملف")
-                val info = VaultReader.readAndVerify(input, null)
-                if (!info.fullyValid) throw Exception(info.errorMessage ?: "فشل التحقق من النسخة")
-                if (info.entries.isEmpty() || info.fileCount == 0) {
-                    runOnUiThread {
-                        hideProgress()
-                        Toast.makeText(this, "لا توجد ملفات في النسخة الاحتياطية", Toast.LENGTH_LONG).show()
-                    }
-                    return@execute
-                }
-                runOnUiThread {
-                    hideProgress()
-                    importVaultRestore(uri, info)
-                }
+                importVaultRestore(uri)
             } catch (e: Exception) {
                 runOnUiThread {
                     hideProgress()
-                    Toast.makeText(this, "فشل فحص النسخة: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "فشل الاستعادة: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
-    private fun importVaultRestore(uri: Uri, info: VaultReader.VaultInfo) {
+    private fun importVaultRestore(uri: Uri) {
         val targetDir = File(filesDir, "Books/restored_" + System.currentTimeMillis())
         targetDir.mkdirs()
-        val selected = java.util.HashSet<Int>()
-        for (i in info.entries.indices) {
-            if (!info.entries[i].isFolder) selected.add(i)
-        }
         val factory = object : VaultReader.OutputFactory {
             override fun openOutput(entry: VaultEntry): java.io.OutputStream {
                 val f = File(targetDir, entry.relativePath)
@@ -1279,42 +1265,77 @@ class MainActivity : AppCompatActivity() {
                 f.delete()
             }
         }
-        io.execute {
-            try {
-                val input = contentResolver.openInputStream(uri)
-                if (input == null) throw Exception("تعذر فتح الملف")
-                val restored = VaultReader.restoreSelected(input, info.entries, selected, factory, null)
-                val batch = ArrayList<Book>()
-                for (i in selected) {
-                    val e = info.entries[i]
-                    val ext = extensionOf(e.relativePath)
-                    if (ext != "pdf" && ext != "doc" && ext != "docx") continue
-                    val f = File(targetDir, e.relativePath)
-                    if (!f.exists() || f.length() == 0L) continue
-                    batch.add(
-                        Book(
-                            title = e.relativePath.substringAfterLast('/'),
-                            author = "", category = "",
-                            path = f.absolutePath,
-                            format = ext,
-                            size = f.length(),
-                            addedAt = System.currentTimeMillis()
-                        )
+        val filter = object : VaultReader.EntryFilter {
+            override fun accept(entry: VaultEntry): Boolean {
+                if (entry.isFolder) return false
+                val ext = extensionOf(entry.relativePath)
+                return ext == "pdf" || ext == "doc" || ext == "docx"
+            }
+        }
+        val collected = ArrayList<VaultEntry>()
+        val listener = object : VaultReader.ProgressListener {
+            override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
+                runOnUiThread {
+                    val dlg = progressDialog ?: return@runOnUiThread
+                    val pct = if (totalBytes > 0) (doneBytes * 100 / totalBytes).toInt() else -1
+                    dlg.setMessage(
+                        if (pct >= 0) "جارٍ استعادة النسخة... $pct%"
+                        else "جارٍ استعادة النسخة..."
                     )
-                }
-                if (batch.isNotEmpty()) store.insertBooks(batch)
-                runOnUiThread {
-                    Toast.makeText(this, "تم استعادة $restored ملف بنجاح", Toast.LENGTH_LONG).show()
-                    resetList()
-                    refreshCategories()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    Toast.makeText(this, "فشل الاستعادة: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
+        // يُستدعى من خيط خلفية io؛ openInputStream + restoreAll كلاهما خلفي
+        val input = contentResolver.openInputStream(uri)
+        if (input == null) {
+            runOnUiThread {
+                hideProgress()
+                Toast.makeText(this, "تعذر فتح ملف النسخة الاحتياطية", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        var failure: Exception? = null
+        var restored = 0
+        try {
+            restored = VaultReader.restoreAll(input, factory, filter, collected, listener)
+        } catch (e: Exception) {
+            failure = e
+        }
+        if (failure == null) {
+            val batch = ArrayList<Book>()
+            for (e in collected) {
+                if (e.isFolder) continue
+                val ext = extensionOf(e.relativePath)
+                if (ext != "pdf" && ext != "doc" && ext != "docx") continue
+                val f = File(targetDir, e.relativePath)
+                if (!f.exists() || f.length() == 0L) continue
+                batch.add(
+                    Book(
+                        title = e.relativePath.substringAfterLast('/'),
+                        author = "", category = "",
+                        path = f.absolutePath,
+                        format = ext,
+                        size = f.length(),
+                        addedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            if (batch.isNotEmpty()) store.insertBooks(batch)
+            val n = restored
+            runOnUiThread {
+                hideProgress()
+                Toast.makeText(this, "تم استعادة $n ملف بنجاح", Toast.LENGTH_LONG).show()
+                resetList()
+                refreshCategories()
+            }
+        } else {
+            runOnUiThread {
+                hideProgress()
+                Toast.makeText(this, "فشل الاستعادة: ${failure.message}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
+
     // ---------------- Progress ----------------
 
     private fun showProgress(message: String) {

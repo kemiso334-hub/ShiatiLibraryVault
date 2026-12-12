@@ -22,7 +22,7 @@ import java.util.ArrayList;
  */
 public final class VaultWriter {
 
-    private static final int BUFFER_SIZE = 256 * 1024; // 256 كيلو بايت
+    private static final int BUFFER_SIZE = 1024 * 1024; // 1MB للنسخ الكبيرة
     private static final long NOTIFY_INTERVAL_MS = 100; // خنق تحديثات الواجهة
 
     private VaultWriter() {}

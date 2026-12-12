@@ -22,7 +22,7 @@ import java.util.HashSet;
  */
 public final class VaultReader {
 
-    private static final int BUFFER_SIZE = 256 * 1024;
+    private static final int BUFFER_SIZE = 1024 * 1024; // 1MB: ضروري لسرعة النسخ الكبيرة (10-100GB)
     private static final long NOTIFY_INTERVAL_MS = 100;
 
     private VaultReader() {}
@@ -282,6 +282,159 @@ public final class VaultReader {
     public interface OutputFactory {
         OutputStream openOutput(VaultEntry entry) throws IOException;
         void discard(VaultEntry entry);
+    }
+
+    /** مرشّح ملفات الاستعادة السريعة: يُقبل الملف للكتابة أم يُتخطى بياناته. */
+    public interface EntryFilter {
+        boolean accept(VaultEntry entry);
+    }
+
+    /**
+     * استعادة سريعة بتمريرة واحدة (بدون قراءة تحقق مسبقة):
+     * - تقرأ الرأس (وتتحقق من بصمة الرأس) ثم الفهارس ثم بيانات كل ملف مرة واحدة فقط،
+     *   وتكتب الملفات المقبولة من المرشّح أثناء المرور مع التحقق الفردي من SHA-256.
+     * - الملفات غير المقبولة تُتخطى بلا كتابة وبأقل تكلفة (skip على التدفق).
+     * - لا تُحسب البصمة الإجمالية هنا (البصمة الفردية لكل ملف هي ضمان السلامة)؛
+     *   هذا يقسم وقت النسخ الكبيرة إلى النصف تقريباً مقارنة بمسار التحقق-ثم-الاستعادة.
+     * - تُضاف كل الإدخالات المقروءة (مجلدات وملفات) إلى outEntries إن لم تكن null.
+     * @return عدد الملفات المكتوبة والسليمة البصمة.
+     */
+    public static int restoreAll(InputStream rawIn,
+                                 OutputFactory factory,
+                                 EntryFilter filter,
+                                 ArrayList<VaultEntry> outEntries,
+                                 ProgressListener listener) throws IOException {
+        if (rawIn == null) throw new IOException("تدفق النسخة فارغ");
+        if (factory == null) throw new IOException("لا يوجد مصنع مخرجات");
+
+        DataInputStream dis = new DataInputStream(new BufferedInputStream(rawIn, BUFFER_SIZE));
+        byte[] buffer = new byte[BUFFER_SIZE];
+        int restored = 0;
+        String firstFailure = null;
+        long doneBytes = 0;
+        long lastNotifyMs = 0;
+
+        try {
+            // 1) الرأس: 64 بايت والتحقق من بصمته
+            byte[] header = new byte[VaultFormat.HEADER_TOTAL_SIZE];
+            dis.readFully(header);
+            for (int i = 0; i < VaultFormat.MAGIC.length; i++) {
+                if (header[i] != VaultFormat.MAGIC[i]) {
+                    throw new IOException("ملف نسخة احتياطية غير صالح (علامة التعريف غير مطابقة)");
+                }
+            }
+            java.nio.ByteBuffer hb = java.nio.ByteBuffer.wrap(header);
+            int version = hb.getInt(4);
+            if (version != VaultFormat.FORMAT_VERSION) {
+                throw new IOException("إصدار الصيغة غير مدعوم: " + version);
+            }
+            hb.getLong(8); // creationTime (غير مستخدم هنا)
+            int folderCount = hb.getInt(16);
+            int fileCount = hb.getInt(20);
+            long totalBytes = hb.getLong(24);
+            byte[] storedHeaderHash = new byte[VaultFormat.SHA256_SIZE];
+            System.arraycopy(header, 32, storedHeaderHash, 0, VaultFormat.SHA256_SIZE);
+            MessageDigest headerMd;
+            try {
+                headerMd = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException e) {
+                throw new IOException("SHA-256 غير مدعوم على هذا الجهاز", e);
+            }
+            byte[] headerFixed = new byte[VaultFormat.HEADER_FIXED_SIZE];
+            System.arraycopy(header, 0, headerFixed, 0, VaultFormat.HEADER_FIXED_SIZE);
+            if (!java.util.Arrays.equals(headerMd.digest(headerFixed), storedHeaderHash)) {
+                throw new IOException("رأس النسخة تالف (تجزئة الرأس غير مطابقة)");
+            }
+            if (listener != null) {
+                listener.onProgress(0, totalBytes, "بدء الاستعادة");
+                lastNotifyMs = System.currentTimeMillis();
+            }
+
+            // 2) المجلدات (بنية فقط؛ إنشاء المجلدات الوسيطة يتكفل به مصنع المخرجات)
+            for (int i = 0; i < folderCount; i++) {
+                VaultEntry fe = readPathEntry(dis);
+                fe.isFolder = true;
+                if (outEntries != null) outEntries.add(fe);
+            }
+
+            // 3) الملفات: بيانات وصفية ثم محتوى، بتمريرة واحدة
+            for (int i = 0; i < fileCount; i++) {
+                VaultEntry e = readPathEntry(dis);
+                long size = dis.readLong();
+                byte[] storedSha = new byte[VaultFormat.SHA256_SIZE];
+                dis.readFully(storedSha);
+                long modified = dis.readLong();
+                e.size = size;
+                e.sha256 = storedSha;
+                e.modifiedTime = modified;
+                if (outEntries != null) outEntries.add(e);
+
+                boolean accept = filter == null || filter.accept(e);
+                if (!accept) {
+                    skipFully(dis, size);
+                    continue;
+                }
+
+                OutputStream rawOut = factory.openOutput(e);
+                if (rawOut == null) {
+                    throw new IOException("لا يمكن إنشاء ملف الوجهة: " + e.relativePath);
+                }
+                OutputStream out = new BufferedOutputStream(rawOut, BUFFER_SIZE);
+                MessageDigest fileMd;
+                try {
+                    fileMd = MessageDigest.getInstance("SHA-256");
+                } catch (NoSuchAlgorithmException ex) {
+                    throw new IOException("SHA-256 غير مدعوم", ex);
+                }
+                long remaining = size;
+                boolean streamOk = true;
+                try {
+                    while (remaining > 0) {
+                        int toRead = (int) Math.min(BUFFER_SIZE, remaining);
+                        int n = dis.read(buffer, 0, toRead);
+                        if (n < 0) { streamOk = false; break; }
+                        out.write(buffer, 0, n);
+                        fileMd.update(buffer, 0, n);
+                        remaining -= n;
+                        doneBytes += n;
+                        if (listener != null) {
+                            long now = System.currentTimeMillis();
+                            if (now - lastNotifyMs >= NOTIFY_INTERVAL_MS) {
+                                listener.onProgress(doneBytes, totalBytes, e.relativePath);
+                                lastNotifyMs = now;
+                            }
+                        }
+                    }
+                    out.flush();
+                } finally {
+                    try { out.close(); } catch (IOException ignored) {}
+                }
+
+                if (streamOk && java.util.Arrays.equals(fileMd.digest(), storedSha)) {
+                    restored++;
+                } else {
+                    try { factory.discard(e); } catch (Exception ignored) {}
+                    if (firstFailure == null) {
+                        firstFailure = streamOk
+                                ? ("تجزئة غير مطابقة عند الاستعادة: " + e.relativePath)
+                                : ("انتهى التدفق قبل اكتمال: " + e.relativePath);
+                    }
+                    if (!streamOk) break; // التدفق انتهى فعلاً؛ لا فائدة من المتابعة
+                }
+                if (listener != null) {
+                    listener.onProgress(doneBytes, totalBytes, e.relativePath);
+                    lastNotifyMs = System.currentTimeMillis();
+                }
+            }
+            if (listener != null) listener.onProgress(doneBytes, totalBytes, "اكتملت الاستعادة");
+        } finally {
+            try { dis.close(); } catch (IOException ignored) {}
+        }
+
+        if (firstFailure != null) {
+            throw new IOException(firstFailure + " (استُعيدت بقية الملفات السليمة وحُذفت التالفة)");
+        }
+        return restored;
     }
 
     /**
