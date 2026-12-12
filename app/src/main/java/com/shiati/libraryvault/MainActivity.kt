@@ -89,6 +89,13 @@ class MainActivity : AppCompatActivity() {
         "الأقدم إضافة", "الأكبر حجماً", "الأصغر حجماً"
     )
 
+    // MIME types allowed for individual file import (PDF, DOC, DOCX only)
+    private val allowedImportMimes = arrayOf(
+        "application/pdf",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+
     private val allMimes = arrayOf(
         "application/pdf", "application/msword",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -993,15 +1000,28 @@ class MainActivity : AppCompatActivity() {
     // ---------------- Unified import (.fvault) ----------------
 
     private fun showImportDialog() {
-        val types = arrayOf("ملف نسخة احتياطية (.fvault)")
+        val types = arrayOf(
+            "ملفات كتب / مستندات (PDF, DOC, DOCX)",
+            "ملف نسخة احتياطية (.fvault)"
+        )
         android.app.AlertDialog.Builder(this)
             .setTitle("استيراد — اختر المصدر")
             .setItems(types) { _, which ->
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/x-fvault"
+                if (which == 0) {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_MIME_TYPES, allowedImportMimes)
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    startActivityForResult(intent, 1001)
+                } else {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/x-fvault"
+                    }
+                    startActivityForResult(intent, 1002)
                 }
-                startActivityForResult(intent, 1002)
             }
             .setNegativeButton("إلغاء", null)
             .show()
