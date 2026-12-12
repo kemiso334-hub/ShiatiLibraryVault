@@ -887,8 +887,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun doExport(type: Int, scope: Scope) {
         if (type == 1) { doExportOriginals(scope); return }
-        showProgress("جارٍ تجهيز الملفات للنسخ الاحتياطي...")
+        showProgressBar("جارٍ تجهيز الملفات للنسخ الاحتياطي...")
         val q = query; val cat = category; val s = sort
+        val expected = expectedCount(scope)
         io.execute {
             try {
                 val entries = ArrayList<VaultEntry>()
@@ -913,6 +914,10 @@ class MainActivity : AppCompatActivity() {
                         entries.add(VaultEntry(false, name, shaSize.second, shaSize.first, b.addedAt, srcUri))
                     }
                     offset += chunk.size
+                    val prepared = entries.size
+                    runOnUiThread {
+                        updateCountProgress(prepared, expected, "جارٍ تجهيز الملفات للنسخة الاحتياطية... $prepared ملف")
+                    }
                     if (chunk.size < 500) break
                 }
                 if (entries.isEmpty()) {
@@ -947,13 +952,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun writeVaultToUri(uri: Uri) {
         val entries = pendingVaultEntries ?: return
-        showProgress("جارٍ كتابة النسخة الاحتياطية...")
+        showProgressBar("جارٍ كتابة النسخة الاحتياطية...")
         io.execute {
             try {
                 val out = contentResolver.openOutputStream(uri, "w")
                 if (out == null) throw Exception("لا يمكن فتح مخرج الكتابة")
                 try {
-                    VaultWriter.writeVault(contentResolver, out, entries, null)
+                    VaultWriter.writeVault(contentResolver, out, entries, object : VaultWriter.ProgressListener {
+                        override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
+                            runOnUiThread {
+                                updateByteProgress(doneBytes, totalBytes, "جارٍ كتابة النسخة الاحتياطية...", currentFile)
+                            }
+                        }
+                    })
                 } finally {
                     try { out.close() } catch (ignored: Exception) {}
                 }
@@ -1022,8 +1033,9 @@ class MainActivity : AppCompatActivity() {
     // ---------------- Export original files (PDF/DOC/DOCX) ----------------
 
     private fun doExportOriginals(scope: Scope) {
-        showProgress("جارٍ تجهيز الملفات الأصلية...")
+        showProgressBar("جارٍ تجهيز الملفات الأصلية...")
         val q = query; val cat = category; val srt = sort
+        val expected = expectedCount(scope)
         io.execute {
             try {
                 val books = ArrayList<Book>()
@@ -1039,6 +1051,10 @@ class MainActivity : AppCompatActivity() {
                         books.add(b)
                     }
                     offset += chunk.size
+                    val prepared = books.size
+                    runOnUiThread {
+                        updateCountProgress(prepared, expected, "جارٍ تجهيز الملفات الأصلية... $prepared ملف")
+                    }
                     if (chunk.size < 500) break
                 }
                 if (books.isEmpty()) {
@@ -1073,10 +1089,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun exportOriginalsToTree(treeUri: Uri) {
         val books = pendingOriginalBooks ?: return
-        showProgress("جارٍ تصدير ${books.size} ملف...")
+        showProgressBar("جارٍ تصدير ${books.size} ملف...")
         io.execute {
             var ok = 0
             var failed = 0
+            var processed = 0
             try {
                 val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
                 val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
@@ -1088,6 +1105,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 } catch (ignored: Exception) {}
                 for (b in books) {
+                    processed++
+                    if (processed % 10 == 0 || processed == books.size) {
+                        val p = processed; val o = ok; val f = failed; val tot = books.size
+                        runOnUiThread {
+                            updateCountProgress(p, tot, "تصدير $p من $tot ملف — ناجح $o فاشل $f")
+                        }
+                    }
                     val ext = b.format.lowercase()
                     var name = uniqueVaultEntryName(b)
                     if (!usedNames.add(name)) {
@@ -1179,10 +1203,11 @@ class MainActivity : AppCompatActivity() {
     private fun importFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val flags = importPersistFlags
-        showProgress("جارٍ استيراد ${uris.size} ملف...")
+        showProgressBar("جارٍ استيراد ${uris.size} ملف...")
         io.execute {
             var inserted = 0
             var skipped = 0
+            var processedCount = 0
             val batch = mutableListOf<Book>()
             fun flush() {
                 if (batch.isNotEmpty()) {
@@ -1191,6 +1216,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             for (uri in uris) {
+                processedCount++
+                if (processedCount % 50 == 0 || processedCount == uris.size) {
+                    val pc = processedCount; val ins0 = inserted; val skp0 = skipped; val tot0 = uris.size
+                    runOnUiThread {
+                        updateCountProgress(pc, tot0, "استيراد $pc من $tot0 ملف — أُضيف $ins0 (تخطي $skp0)")
+                    }
+                }
                 try {
                     if (flags != 0) {
                         try { contentResolver.takePersistableUriPermission(uri, flags) } catch (ignored: Exception) {}
@@ -1238,7 +1270,7 @@ class MainActivity : AppCompatActivity() {
         // استعادة سريعة بتمريرة واحدة: لا قراءة تحقق مسبقة كاملة (كانت تقرأ النسخة
         // مرتين وتضاعف زمنها على النسخ الكبيرة 10-100GB). التحقق من بصمة كل ملف
         // يتم أثناء كتابته في restoreAll.
-        showProgress("جارٍ استعادة النسخة الاحتياطية...")
+        showProgressBar("جارٍ استعادة النسخة الاحتياطية...")
         io.execute {
             try {
                 importVaultRestore(uri)
@@ -1276,12 +1308,7 @@ class MainActivity : AppCompatActivity() {
         val listener = object : VaultReader.ProgressListener {
             override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
                 runOnUiThread {
-                    val dlg = progressDialog ?: return@runOnUiThread
-                    val pct = if (totalBytes > 0) (doneBytes * 100 / totalBytes).toInt() else -1
-                    dlg.setMessage(
-                        if (pct >= 0) "جارٍ استعادة النسخة... $pct%"
-                        else "جارٍ استعادة النسخة..."
-                    )
+                    updateByteProgress(doneBytes, totalBytes, "جارٍ استعادة النسخة الاحتياطية...", currentFile)
                 }
             }
         }
@@ -1351,6 +1378,55 @@ class MainActivity : AppCompatActivity() {
     private fun hideProgress() {
         try { progressDialog?.dismiss() } catch (ignored: Exception) {}
         progressDialog = null
+    }
+
+    /** شريط تقدم حقيقي (أفقي) بعدّادات، لكل عمليات التصدير/الاستيراد. */
+    private fun showProgressBar(message: String) {
+        hideProgress()
+        progressDialog = ProgressDialog(this).apply {
+            setMessage(message)
+            setCancelable(false)
+            setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+            setIndeterminate(true)
+            setMax(100)
+            setProgress(0)
+            show()
+        }
+    }
+
+    /** تحديث من البايتات (نسخ fvault قراءة/كتابة). يُستدعى على خيط الواجهة. */
+    private fun updateByteProgress(done: Long, total: Long, prefix: String, currentFile: String?) {
+        val dlg = progressDialog ?: return
+        if (total > 0) {
+            dlg.isIndeterminate = false
+            dlg.max = 100
+            val pct = (done * 100 / total).toInt().coerceIn(0, 100)
+            dlg.progress = pct
+            val sb = StringBuilder()
+            sb.append(prefix).append(" ").append(pct).append("%")
+            val ds = formatSize(done); val ts = formatSize(total)
+            if (ds != null && ts != null) sb.append(" — ").append(ds).append(" / ").append(ts)
+            if (!currentFile.isNullOrEmpty()) sb.append("\n").append(currentFile)
+            dlg.setMessage(sb.toString())
+        } else if (prefix.isNotEmpty()) {
+            dlg.setMessage(prefix)
+        }
+    }
+
+    /** تحديث من عدّاد الملفات (استيراد/تصدير ملفات أصلية). على خيط الواجهة. */
+    private fun updateCountProgress(done: Int, total: Int, message: String) {
+        val dlg = progressDialog ?: return
+        val t = total.coerceAtLeast(1)
+        dlg.isIndeterminate = false
+        dlg.max = t
+        dlg.progress = done.coerceIn(0, t)
+        dlg.setMessage(message)
+    }
+
+    private fun expectedCount(scope: Scope): Int = when (scope) {
+        Scope.All -> currentTotal
+        is Scope.Selected -> scope.ids.size
+        is Scope.FirstN -> scope.count
     }
 
     // ---------------- Activity results ----------------
