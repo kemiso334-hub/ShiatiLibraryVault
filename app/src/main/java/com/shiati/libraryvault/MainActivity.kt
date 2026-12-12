@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity() {
 
     // Entries prepared for .fvault export (set before picking the output location)
     private var pendingVaultEntries: java.util.ArrayList<VaultEntry>? = null
+    private var pendingOriginalBooks: List<Book>? = null
 
     private val searchRunnable = Runnable {
         query = searchBox.text.toString().trim()
@@ -825,7 +827,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "لا توجد كتب للتصدير", Toast.LENGTH_SHORT).show()
             return
         }
-        val types = arrayOf("ملف نسخة احتياطية (.fvault)")
+        val types = arrayOf("ملف نسخة احتياطية (.fvault)", "الملفات الأصلية (PDF / DOC / DOCX)")
         android.app.AlertDialog.Builder(this)
             .setTitle("تصدير — اختر الصيغة")
             .setItems(types) { _, which -> showExportScopeDialog(which) }
@@ -884,11 +886,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun doExport(type: Int, scope: Scope) {
+        if (type == 1) { doExportOriginals(scope); return }
         showProgress("جارٍ تجهيز الملفات للنسخ الاحتياطي...")
         val q = query; val cat = category; val s = sort
         io.execute {
             try {
                 val entries = ArrayList<VaultEntry>()
+                val usedVaultNames = HashSet<String>()
                 var offset = 0
                 while (true) {
                     val chunk = store.pageScope(scope, q, cat, s, offset, 500)
@@ -896,10 +900,17 @@ class MainActivity : AppCompatActivity() {
                     for (b in chunk) {
                         val ext = b.format.lowercase()
                         if (ext != "pdf" && ext != "doc" && ext != "docx") continue
-                        val sha = computeBookSha256(b) ?: continue
-                        val srcUri = if (b.path.startsWith("content://") || b.path.startsWith("file://")) Uri.parse(b.path) else null
-                        val name = uniqueVaultEntryName(b)
-                        entries.add(VaultEntry(false, name, b.size, sha, b.addedAt, srcUri))
+                        val shaSize = computeBookSha256(b) ?: continue
+                        val srcUri = bookSourceUri(b)
+                        var name = uniqueVaultEntryName(b)
+                        if (!usedVaultNames.add(name)) {
+                            var i = 2
+                            val dot = name.lastIndexOf('.')
+                            val stem = if (dot >= 0) name.substring(0, dot) else name
+                            val suffix = if (dot >= 0) name.substring(dot) else ""
+                            do { name = "${stem}_$i$suffix"; i++ } while (!usedVaultNames.add(name))
+                        }
+                        entries.add(VaultEntry(false, name, shaSize.second, shaSize.first, b.addedAt, srcUri))
                     }
                     offset += chunk.size
                     if (chunk.size < 500) break
@@ -915,8 +926,8 @@ class MainActivity : AppCompatActivity() {
                     hideProgress()
                     pendingVaultEntries = entries
                     Toast.makeText(this, "تم تجهيز ${entries.size} ملف — اختر مكان النسخة الاحتياطية", Toast.LENGTH_LONG).show()
+                    pickCreateVaultLocation()
                 }
-                pickCreateVaultLocation()
             } catch (e: Exception) {
                 runOnUiThread {
                     hideProgress()
@@ -959,21 +970,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun computeBookSha256(b: Book): ByteArray? {
+    private fun computeBookSha256(b: Book): android.util.Pair<ByteArray, Long>? {
         return try {
             val input = openBookStream(b) ?: return null
             val md = java.security.MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
-            var n: Int
+            var total = 0L
             while (true) {
-                n = input.read(buf)
+                val n = input.read(buf)
                 if (n < 0) break
                 md.update(buf, 0, n)
+                total += n
             }
             input.close()
-            md.digest()
+            android.util.Pair(md.digest(), total)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    private fun bookSourceUri(b: Book): Uri? {
+        return when {
+            b.path.startsWith("content://") || b.path.startsWith("file://") -> Uri.parse(b.path)
+            else -> {
+                val f = File(b.path)
+                if (f.exists()) Uri.fromFile(f) else null
+            }
         }
     }
 
@@ -997,6 +1019,113 @@ class MainActivity : AppCompatActivity() {
         return if (ext.isEmpty()) base else "$base.$ext"
     }
 
+    // ---------------- Export original files (PDF/DOC/DOCX) ----------------
+
+    private fun doExportOriginals(scope: Scope) {
+        showProgress("جارٍ تجهيز الملفات الأصلية...")
+        val q = query; val cat = category; val srt = sort
+        io.execute {
+            try {
+                val books = ArrayList<Book>()
+                var offset = 0
+                while (true) {
+                    val chunk = store.pageScope(scope, q, cat, srt, offset, 500)
+                    if (chunk.isEmpty()) break
+                    for (b in chunk) {
+                        val ext = b.format.lowercase()
+                        if (ext != "pdf" && ext != "doc" && ext != "docx") continue
+                        val probe = openBookStream(b) ?: continue
+                        try { probe.close() } catch (ignored: Exception) {}
+                        books.add(b)
+                    }
+                    offset += chunk.size
+                    if (chunk.size < 500) break
+                }
+                if (books.isEmpty()) {
+                    runOnUiThread {
+                        hideProgress()
+                        Toast.makeText(this, "لا توجد ملفات مدعومة (PDF/DOC/DOCX) قابلة للقراءة في هذا النطاق", Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
+                }
+                runOnUiThread {
+                    hideProgress()
+                    pendingOriginalBooks = books
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    intent.addCategory(Intent.CATEGORY_DEFAULT)
+                    startActivityForResult(intent, REQUEST_EXPORT_ORIGINALS)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    hideProgress()
+                    Toast.makeText(this, "فشل تجهيز التصدير: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun mimeForExt(ext: String): String = when (ext.lowercase()) {
+        "pdf" -> "application/pdf"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else -> "application/octet-stream"
+    }
+
+    private fun exportOriginalsToTree(treeUri: Uri) {
+        val books = pendingOriginalBooks ?: return
+        showProgress("جارٍ تصدير ${books.size} ملف...")
+        io.execute {
+            var ok = 0
+            var failed = 0
+            try {
+                val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+                val usedNames = HashSet<String>()
+                try {
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                    contentResolver.query(childrenUri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                        while (c.moveToNext()) c.getString(0)?.let { usedNames.add(it) }
+                    }
+                } catch (ignored: Exception) {}
+                for (b in books) {
+                    val ext = b.format.lowercase()
+                    var name = uniqueVaultEntryName(b)
+                    if (!usedNames.add(name)) {
+                        var i = 2
+                        val dot = name.lastIndexOf('.')
+                        val stem = if (dot >= 0) name.substring(0, dot) else name
+                        val suffix = if (dot >= 0) name.substring(dot) else ""
+                        do { name = "${stem}_$i$suffix"; i++ } while (!usedNames.add(name))
+                    }
+                    var destUri: Uri? = null
+                    try {
+                        destUri = DocumentsContract.createDocument(contentResolver, parentDocUri, mimeForExt(ext), name)
+                    } catch (ignored: Exception) {}
+                    if (destUri == null) { failed++; continue }
+                    var copied = false
+                    try {
+                        val input = openBookStream(b)
+                        if (input == null) throw Exception("لا يمكن قراءة الملف")
+                        val out = contentResolver.openOutputStream(destUri, "w") ?: throw Exception("لا يمكن الكتابة")
+                        try { input.use { inp -> out.use { o -> inp.copyTo(o) } }; copied = true }
+                        catch (ex: Exception) { try { out.close() } catch (ignored: Exception) {} ; throw ex }
+                    } catch (ignored: Exception) {}
+                    if (copied) ok++ else {
+                        failed++
+                        try { contentResolver.delete(destUri, null, null) } catch (ignored: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                failed++
+            }
+            val okF = ok; val failF = failed
+            runOnUiThread {
+                hideProgress()
+                Toast.makeText(this, if (failF > 0) "تم تصدير $okF ملف (فشل $failF)" else "تم تصدير $okF ملف بنجاح", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     // ---------------- Unified import (.fvault) ----------------
 
     private fun showImportDialog() {
@@ -1018,7 +1147,9 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/x-fvault"
+                        // صيغة .fvault غير معلنة لدى معظم موفرات التخزين؛
+                        // نعرض كل الملفات ون تحقق من الترويسة في الكود (كما في FolderVault)
+                        type = "*/*"
                     }
                     startActivityForResult(intent, 1002)
                 }
@@ -1067,6 +1198,14 @@ class MainActivity : AppCompatActivity() {
                     var name = queryColumn(uri, OpenableColumns.DISPLAY_NAME)
                         ?: uri.lastPathSegment ?: "كتاب"
                     var ext = extensionOf(name).lowercase()
+                    if (ext.isEmpty()) {
+                        ext = when (contentResolver.getType(uri)) {
+                            "application/pdf" -> "pdf"
+                            "application/msword" -> "doc"
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                            else -> ""
+                        }
+                    }
                     if (ext !in setOf("pdf", "doc", "docx")) { skipped++; continue }
                     batch.add(
                         Book(
@@ -1123,7 +1262,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun importVaultRestore(uri: Uri, info: VaultReader.VaultInfo) {
-        val targetDir = File(cacheDir, "fvault_restore_" + System.currentTimeMillis())
+        val targetDir = File(filesDir, "Books/restored_" + System.currentTimeMillis())
         targetDir.mkdirs()
         val selected = java.util.HashSet<Int>()
         for (i in info.entries.indices) {
@@ -1234,6 +1373,10 @@ class MainActivity : AppCompatActivity() {
             val uri = data?.data ?: return
             writeVaultToUri(uri)
         }
+        if (requestCode == REQUEST_EXPORT_ORIGINALS && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            exportOriginalsToTree(uri)
+        }
         if (requestCode == 1003 && resultCode == RESULT_OK) {
             // Re-link an existing book whose URI permission expired.
             // Only path/format change; title/author/category are preserved.
@@ -1266,5 +1409,6 @@ class MainActivity : AppCompatActivity() {
         const val PAGE_SIZE = 60
         const val FILE_PROVIDER_AUTHORITY = "com.shiati.libraryvault.fileprovider"
         const val REQUEST_CREATE_VAULT = 1004
+        const val REQUEST_EXPORT_ORIGINALS = 1005
     }
 }
