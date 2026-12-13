@@ -6,7 +6,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.StaticLayout;
@@ -93,6 +95,55 @@ public class DocModel {
         }
     }
 
+
+    // Encrypted .docx copies (AES blobs that do not start with PK) cannot
+    // be unzipped, while a valid plaintext copy with the same display
+    // name usually exists elsewhere (e.g. the WhatsApp original). When
+    // the requested file is not a real ZIP/DOCX, fall back to the first
+    // same-name MediaStore copy whose header is a valid PK signature.
+    private static boolean hasZipHeader(File f) {
+        try {
+            FileInputStream fis = new FileInputStream(f);
+            int b1 = fis.read(), b2 = fis.read(), b3 = fis.read(), b4 = fis.read();
+            fis.close();
+            return b1 == 'P' && b2 == 'K' && b3 == 3 && b4 == 4;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static InputStream findValidDocxCopy(Context context, String displayName) {
+        try {
+            Uri base = MediaStore.Files.getContentUri("external");
+            Cursor c = context.getContentResolver().query(base,
+                    new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                    new String[]{displayName}, null);
+            if (c == null) return null;
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                Uri u = android.content.ContentUris.withAppendedId(base, id);
+                InputStream in = null;
+                try {
+                    in = context.getContentResolver().openInputStream(u);
+                    if (in == null) continue;
+                    byte[] h = new byte[4];
+                    int n = 0;
+                    while (n < 4) { int r = in.read(h, n, 4 - n); if (r < 0) break; n += r; }
+                    if (n >= 4 && h[0] == 'P' && h[1] == 'K' && h[2] == 3 && h[3] == 4) {
+                        c.close();
+                        return in;
+                    }
+                    in.close();
+                } catch (Exception ignored) {
+                    try { if (in != null) in.close(); } catch (Exception ignored2) {}
+                }
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     private static InputStream openStream(Context context, String pathOrUri) throws Exception {
         if (pathOrUri.startsWith("content://")) {
             InputStream is = context.getContentResolver().openInputStream(Uri.parse(pathOrUri));
@@ -101,7 +152,12 @@ public class DocModel {
         }
         String path = pathOrUri;
         if (path.startsWith("file://")) path = Uri.parse(path).getPath();
-        return new FileInputStream(new File(path));
+        File plain = new File(path);
+        if (!hasZipHeader(plain)) {
+            InputStream alt = findValidDocxCopy(context, plain.getName());
+            if (alt != null) return alt;
+        }
+        return new FileInputStream(plain);
     }
 
     // ---------- DOCX parsing ----------

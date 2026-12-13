@@ -11,7 +11,9 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PointF;
 import android.graphics.pdf.PdfRenderer;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -23,6 +25,7 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -225,6 +228,74 @@ public class PdfPageView extends View {
         });
     }
 
+
+    // Some copies on disk are AES-encrypted blobs masquerading as .pdf
+    // (e.g. locked copies in Honour's " MyDocuments"): they do not start
+    // with %PDF- and PdfRenderer rejects them, while a valid plaintext
+    // copy with the same display name exists elsewhere (e.g. the original
+    // WhatsApp document). When the requested file's header is not a real
+    // PDF, look for a same-name valid copy through MediaStore and use it.
+    private boolean hasPdfHeader(File f) {
+        try {
+            FileInputStream fis = new FileInputStream(f);
+            byte[] h = new byte[5];
+            int n = fis.read(h);
+            fis.close();
+            return n >= 5 && h[0] == '%' && h[1] == 'P' && h[2] == 'D' && h[3] == 'F' && h[4] == '-';
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private File findValidPdfCopy(String displayName) {
+        try {
+            Uri base = MediaStore.Files.getContentUri("external");
+            Cursor c = getContext().getContentResolver().query(base,
+                    new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=?",
+                    new String[]{displayName}, null);
+            if (c == null) return null;
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                Uri u = android.content.ContentUris.withAppendedId(base, id);
+                InputStream in = null;
+                try {
+                    in = getContext().getContentResolver().openInputStream(u);
+                    if (in == null) continue;
+                    byte[] h = new byte[5];
+                    int n = 0;
+                    while (n < 5) { int r = in.read(h, n, 5 - n); if (r < 0) break; n += r; }
+                    if (n >= 5 && h[0] == '%' && h[1] == 'P' && h[2] == 'D' && h[3] == 'F' && h[4] == '-') {
+                        File dir = getContext().getCacheDir();
+                        File out = new File(dir, "alt_" + System.currentTimeMillis() + ".pdf");
+                        File[] old = dir.listFiles();
+                        if (old != null) {
+                            for (File f : old) {
+                                if (f.getName().startsWith("alt_") && f.getName().endsWith(".pdf")) f.delete();
+                            }
+                        }
+                        OutputStream os = new FileOutputStream(out);
+                        try {
+                            os.write(h, 0, n);
+                            byte[] buf = new byte[65536];
+                            int r;
+                            while ((r = in.read(buf)) != -1) os.write(buf, 0, r);
+                        } finally {
+                            try { os.close(); } catch (Exception ignored) {}
+                        }
+                        c.close();
+                        return out;
+                    }
+                    in.close();
+                } catch (Exception ignored) {
+                    try { if (in != null) in.close(); } catch (Exception ignored2) {}
+                }
+            }
+            c.close();
+        } catch (Exception ignored) {}
+        return null;
+    }
+
     // Resolve a filesystem path, file:// URI, or content:// URI (e.g. from
     // Honor Files or the SAF picker) to a readable local file. Content is
     // copied to a cache file because some providers hand out non-seekable
@@ -252,10 +323,13 @@ public class PdfPageView extends View {
             }
             return out;
         }
-        if (path != null && path.startsWith("file://")) {
-            return new File(Uri.parse(path).getPath());
+        File plain = (path != null && path.startsWith("file://"))
+                ? new File(Uri.parse(path).getPath()) : new File(path);
+        if (!hasPdfHeader(plain)) {
+            File alt = findValidPdfCopy(plain.getName());
+            if (alt != null) return alt;
         }
-        return new File(path);
+        return plain;
     }
 
     public void closePdf() {
