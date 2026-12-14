@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">مكتبة شيعتي</string>
-    <color name="primary">#2E7D32</color>
-    <color name="primary_dark">#1B5E20</color>
-    <color name="primary_light">#4CAF50</color>
-    <color name="accent">#FF9800</color>
+    <color name="primary">#0B6B44</color>
+    <color name="primary_dark">#064E32</color>
+    <color name="primary_light">#E3F0E7</color>
+    <color name="accent">#0B6B44</color>
     <color name="card_bg">#FFFFFF</color>
-    <color name="card_border">#E0E0E0</color>
-    <color name="bg">#F5F5F5</color>
-    <color name="text_primary">#212121</color>
-    <color name="text_secondary">#757575</color>
+    <color name="card_border">#D8EADD</color>
+    <color name="bg">#F3F8F4</color>
+    <color name="text_primary">#14231B</color>
+    <color name="text_secondary">#64796B</color>
 </resources>

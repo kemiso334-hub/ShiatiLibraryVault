@@ -35,6 +35,25 @@ jobs:
           echo "ANDROID_HOME=/opt/android-sdk" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=/opt/android-sdk" >> $GITHUB_ENV
 
+      - name: Prepare release signing keys (optional secrets)
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.SHIATI_LIBRARY_VAULT_RELEASE_KEYSTORE_B64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.SHIATI_LIBRARY_VAULT_RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ]; then echo "No release secrets configured - unsigned release build"; exit 0; fi
+          mkdir -p $HOME/.android/release-keys/shiati-library-vault
+          printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > $HOME/.android/release-keys/shiati-library-vault/shiati-library-vault-release.p12
+          echo "SHIATI_LIBRARY_VAULT_RELEASE_KEYSTORE=$HOME/.android/release-keys/shiati-library-vault/shiati-library-vault-release.p12" >> $GITHUB_ENV
+          echo "SHIATI_LIBRARY_VAULT_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> $GITHUB_ENV
+          echo "SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS:-shiati-library-vault-release}" >> $GITHUB_ENV
+          echo "Release signing configured"
+
+      - name: Build Release APK and AAB
+        env:
+          ANDROID_HOME: /opt/android-sdk
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
+
       - name: Build APK
         env:
           ANDROID_HOME: /opt/android-sdk
@@ -46,3 +65,33 @@ jobs:
           name: ShiatiLibraryVault-apk
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShiatiLibraryVault-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Upload Release AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShiatiLibraryVault-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ShiatiLibraryVault ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          files: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

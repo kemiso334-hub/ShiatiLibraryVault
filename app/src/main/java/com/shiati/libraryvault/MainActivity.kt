@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun accentBg(color: Int, radiusDp: Int = 10): GradientDrawable {
+    private fun accentBg(color: Int, radiusDp: Int = 14): GradientDrawable {
         val g = GradientDrawable()
         g.cornerRadius = dp(radiusDp).toFloat()
         g.setColor(color)
@@ -147,9 +147,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun plainBg(): GradientDrawable {
         val g = GradientDrawable()
-        g.cornerRadius = dp(10).toFloat()
+        g.cornerRadius = dp(14).toFloat()
         g.setColor(Color.WHITE)
-        g.setStroke(dp(1), Color.parseColor("#C9C2B2"))
+        g.setStroke(dp(1), Color.parseColor("#D8EADD"))
         return g
     }
 
@@ -170,14 +170,14 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(8))
-            setBackgroundColor(Color.parseColor("#F5F2EB"))
+            setBackgroundColor(Color.parseColor("#F3F8F4"))
         }
 
         root.addView(TextView(this).apply {
             text = "مكتبة شيعتي"
             textSize = 26f
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#233026"))
+            setTextColor(Color.parseColor("#0B6B44"))
             setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         })
 
@@ -243,15 +243,15 @@ class MainActivity : AppCompatActivity() {
         actLp.setMargins(0, dp(8), 0, 0)
         actions.layoutParams = actLp
 
-        val btnImport = actionButton("⬇ استيراد", accentBg(Color.parseColor("#2E7D32")), Color.WHITE)
+        val btnImport = actionButton("⬇ استيراد", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
         btnImport.setOnClickListener { showImportDialog() }
         actions.addView(btnImport)
 
-        val btnExport = actionButton("⬆ تصدير", accentBg(Color.parseColor("#0277BD")), Color.WHITE)
+        val btnExport = actionButton("⬆ تصدير", accentBg(Color.parseColor("#064E32")), Color.WHITE)
         btnExport.setOnClickListener { showExportDialog() }
         actions.addView(btnExport)
 
-        btnSelectMode = actionButton("تحديد وحذف", plainBg(), Color.parseColor("#333333"))
+        btnSelectMode = actionButton("تحديد وحذف", plainBg(), Color.parseColor("#14231B"))
         btnSelectMode.setOnClickListener { toggleSelectionMode() }
         actions.addView(btnSelectMode)
         root.addView(actions)
@@ -291,10 +291,10 @@ class MainActivity : AppCompatActivity() {
         )
         selLp.setMargins(0, dp(6), 0, 0)
         selectionRow.layoutParams = selLp
-        val btnSelectAll = actionButton("تحديد الكل", plainBg(), Color.parseColor("#333333"))
+        val btnSelectAll = actionButton("تحديد الكل", plainBg(), Color.parseColor("#14231B"))
         btnSelectAll.setOnClickListener { selectAllMatching() }
         selectionRow.addView(btnSelectAll)
-        val btnClearSel = actionButton("إلغاء التحديد", plainBg(), Color.parseColor("#333333"))
+        val btnClearSel = actionButton("إلغاء التحديد", plainBg(), Color.parseColor("#14231B"))
         btnClearSel.setOnClickListener {
             selectedIds.clear()
             adapter.notifyDataSetChanged()
@@ -308,7 +308,7 @@ class MainActivity : AppCompatActivity() {
 
         countText = TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#6B7267"))
+            setTextColor(Color.parseColor("#64796B"))
             setPadding(0, dp(8), 0, dp(4))
         }
         root.addView(countText)
@@ -337,8 +337,8 @@ class MainActivity : AppCompatActivity() {
             val chip = Button(this).apply {
                 text = c
                 textSize = 13f
-                setTextColor(if (selected) Color.WHITE else Color.parseColor("#333333"))
-                background = if (selected) accentBg(Color.parseColor("#2E7D32"), 16) else plainBg()
+                setTextColor(if (selected) Color.WHITE else Color.parseColor("#14231B"))
+                background = if (selected) accentBg(Color.parseColor("#0B6B44"), 16) else plainBg()
                 setPadding(dp(14), dp(6), dp(14), dp(6))
                 val lp = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -503,7 +503,7 @@ class MainActivity : AppCompatActivity() {
 
             val title = TextView(this@MainActivity).apply {
                 textSize = 17f
-                setTextColor(Color.parseColor("#212121"))
+                setTextColor(Color.parseColor("#14231B"))
                 setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -512,13 +512,13 @@ class MainActivity : AppCompatActivity() {
 
             val author = TextView(this@MainActivity).apply {
                 textSize = 13f
-                setTextColor(Color.parseColor("#616161"))
+                setTextColor(Color.parseColor("#42564A"))
             }
             card.addView(author)
 
             val meta = TextView(this@MainActivity).apply {
                 textSize = 12f
-                setTextColor(Color.parseColor("#757575"))
+                setTextColor(Color.parseColor("#64796B"))
             }
             card.addView(meta)
 
@@ -530,6 +530,8 @@ class MainActivity : AppCompatActivity() {
                 val b = Button(this@MainActivity)
                 b.text = label
                 b.textSize = 13f
+                b.background = plainBg()
+                b.setTextColor(Color.parseColor("#0B6B44"))
                 b.setPadding(dp(6), dp(4), dp(6), dp(4))
                 val blp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 blp.setMargins(0, 0, dp(6), 0)
@@ -537,6 +539,8 @@ class MainActivity : AppCompatActivity() {
                 return b
             }
             val btnOpen = smallBtn("فتح")
+            btnOpen.background = accentBg(Color.parseColor("#0B6B44"))
+            btnOpen.setTextColor(Color.WHITE)
             val btnShare = smallBtn("تصدير")
             val btnDelete = smallBtn("حذف")
             row.addView(btnOpen); row.addView(btnShare); row.addView(btnDelete)

@@ -11,11 +11,24 @@ android {
         applicationId = "com.shiati.libraryvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "7.5"
+        versionCode = 13
+        versionName = "7.6"
+    }
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("SHIATI_LIBRARY_VAULT_RELEASE_KEYSTORE")
+                ?: "${System.getProperty("user.home")}/.android/release-keys/shiati-library-vault/shiati-library-vault-release.p12"
+            if (file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("SHIATI_LIBRARY_VAULT_RELEASE_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS") ?: "shiati-library-vault-release"
+                keyPassword = System.getenv("SHIATI_LIBRARY_VAULT_RELEASE_STORE_PASSWORD") ?: ""
+            }
+        }
     }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
