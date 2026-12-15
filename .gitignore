@@ -3,3 +3,7 @@ build/
 *.iml
 .gradle/
 local.properties
+
+*.log
+.kotlin/
+build/
