@@ -11,7 +11,7 @@ import time
 
 ROOT = "/sdcard/Download/كتبي"
 OUT = os.path.expanduser("~/tmp/shiati-parts")
-PART_MAX = 1_900_000_000
+PART_MAX = 950_000_000  # رفع GitHub من شبكة جوال: أجزاء أصغر = مهلة أطول بلا انقطاع
 CHUNK = 1024 * 1024
 
 
