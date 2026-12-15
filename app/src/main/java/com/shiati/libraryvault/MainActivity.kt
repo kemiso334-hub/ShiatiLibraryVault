@@ -1453,15 +1453,106 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // حالة حوار التنزيل المشترك: إيقاف مؤقت/استئناف وإلغاء
+    private var sharedDialog: android.app.AlertDialog? = null
+    private var sharedMsgView: TextView? = null
+    private var sharedBarView: ProgressBar? = null
+    private var sharedPauseBtn: Button? = null
+    @Volatile private var sharedPaused = false
+    @Volatile private var sharedCancelled = false
+
+    private fun showSharedProgressDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+        }
+        sharedMsgView = TextView(this).apply {
+            text = "جارٍ تنزيل المكتبة المشتركة..."
+            textSize = 15f
+            setTextColor(Color.parseColor("#14231B"))
+        }
+        container.addView(sharedMsgView)
+        sharedBarView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = true
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, dp(10), 0, dp(10))
+            layoutParams = lp
+        }
+        container.addView(sharedBarView)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sharedPauseBtn = Button(this).apply {
+            text = "⏸ إيقاف مؤقت"
+            isAllCaps = false
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(4), 0, dp(4), 0)
+            layoutParams = lp
+            setOnClickListener {
+                sharedPaused = !sharedPaused
+                text = if (sharedPaused) "▶ استئناف" else "⏸ إيقاف مؤقت"
+                if (sharedPaused) sharedMsgView?.text = "موقوف مؤقتاً — اضغط «استئناف» للمتابعة من حيث توقفت"
+            }
+        }
+        row.addView(sharedPauseBtn)
+        val cancelBtn = Button(this).apply {
+            text = "✕ إلغاء التنزيل"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#C62828"))
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(4), 0, dp(4), 0)
+            layoutParams = lp
+            setOnClickListener {
+                sharedCancelled = true
+                sharedPaused = false
+            }
+        }
+        row.addView(cancelBtn)
+        container.addView(row)
+        sharedDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("المكتبة المشتركة")
+            .setView(container)
+            .setCancelable(false)
+            .create()
+        sharedDialog?.show()
+    }
+
+    private fun hideSharedProgress() {
+        try { sharedDialog?.dismiss() } catch (ignored: Exception) {}
+        sharedDialog = null
+    }
+
+    private fun updateSharedProgress(done: Long, total: Long, prefix: String, currentFile: String?) {
+        val bar = sharedBarView ?: return
+        val msg = sharedMsgView ?: return
+        if (total > 0) {
+            bar.isIndeterminate = false
+            val pct = (done * 100 / total).toInt().coerceIn(0, 100)
+            bar.progress = pct
+            val sb = StringBuilder()
+            sb.append(if (sharedPaused) "موقوف مؤقتاً — " else "").append(prefix).append(" ").append(pct).append("%")
+            val ds = formatSize(done); val ts = formatSize(total)
+            if (ds != null && ts != null) sb.append(" — ").append(ds).append(" / ").append(ts)
+            if (!currentFile.isNullOrEmpty()) sb.append("\n").append(currentFile)
+            msg.text = sb.toString()
+        } else {
+            msg.text = prefix
+        }
+    }
+
     private fun downloadSharedParts(parts: List<SharedPart>) {
         val totalBytes = parts.sumOf { it.size }
-        showProgressBar("جارٍ تنزيل المكتبة المشتركة...")
+        sharedPaused = false
+        sharedCancelled = false
+        showSharedProgressDialog()
         io.execute {
             try {
                 val available = android.os.StatFs(filesDir.path).availableBytes
                 if (available < totalBytes + 100_000_000L) {
                     runOnUiThread {
-                        hideProgress()
+                        hideSharedProgress()
                         Toast.makeText(this, "لا مساحة كافية على الجهاز لهذه الكتب", Toast.LENGTH_LONG).show()
                     }
                     return@execute
@@ -1471,35 +1562,41 @@ class MainActivity : AppCompatActivity() {
                 var downloadedBytes = 0L
                 var imported = 0
                 for ((idx, part) in parts.withIndex()) {
+                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
                     val dest = File(cacheDir, part.name)
                     if (!(dest.exists() && dest.length() == part.size)) {
                         downloadPartResumed(part, dest) { doneInPart ->
                             val overall = downloadedBytes + doneInPart
                             runOnUiThread {
-                                updateByteProgress(overall, totalBytes,
+                                updateSharedProgress(overall, totalBytes,
                                     "تنزيل المكتبة المشتركة (جزء ${idx + 1} من ${parts.size})", part.name)
                             }
                         }
                     }
+                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
                     downloadedBytes += dest.length()
                     imported += importSharedPart(dest, baseDir) { d, t, cur ->
                         runOnUiThread {
-                            updateByteProgress(d, t,
+                            updateSharedProgress(d, t,
                                 "استيراد جزء ${idx + 1} من ${parts.size}", cur)
                         }
                     }
                     dest.delete()
                 }
                 runOnUiThread {
-                    hideProgress()
+                    hideSharedProgress()
                     Toast.makeText(this, "اكتملت المكتبة المشتركة: أُضيف $imported كتاب إلى مكتبتك", Toast.LENGTH_LONG).show()
                     resetList()
                     refreshCategories()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    hideProgress()
-                    Toast.makeText(this, "فشل التنزيل/الاستيراد: ${e.message}", Toast.LENGTH_LONG).show()
+                    hideSharedProgress()
+                    if (sharedCancelled) {
+                        Toast.makeText(this, "أُلغي التنزيل — يمكنك إعادة التنزيل لاحقاً وسيكمل من حيث توقف", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "فشل التنزيل/الاستيراد: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -1524,6 +1621,10 @@ class MainActivity : AppCompatActivity() {
                 var n: Int
                 var lastNotify = 0L
                 while (input.read(buf).also { n = it } != -1) {
+                    while (sharedPaused && !sharedCancelled) {
+                        try { Thread.sleep(200) } catch (ie: InterruptedException) { break }
+                    }
+                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
                     output.write(buf, 0, n)
                     done += n
                     val now = System.currentTimeMillis()
