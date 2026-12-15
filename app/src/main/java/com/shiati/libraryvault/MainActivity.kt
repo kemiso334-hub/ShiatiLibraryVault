@@ -26,6 +26,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL as NetURL
+import org.json.JSONArray
+import org.json.JSONObject
 import com.shiati.libraryvault.vault.VaultEntry
 import com.shiati.libraryvault.vault.VaultReader
 import com.shiati.libraryvault.vault.VaultWriter
@@ -250,6 +254,10 @@ class MainActivity : AppCompatActivity() {
         val btnExport = actionButton("⬆ تصدير", accentBg(Color.parseColor("#064E32")), Color.WHITE)
         btnExport.setOnClickListener { showExportDialog() }
         actions.addView(btnExport)
+
+        val btnShared = actionButton("🌐 مشتركة", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
+        btnShared.setOnClickListener { showSharedLibraryDialog() }
+        actions.addView(btnShared)
 
         btnSelectMode = actionButton("تحديد وحذف", plainBg(), Color.parseColor("#14231B"))
         btnSelectMode.setOnClickListener { toggleSelectionMode() }
@@ -1365,6 +1373,225 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "فشل الاستعادة: ${failure.message}", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    // ---------------- المكتبة المشتركة: تنزيل أجزاء fvault من GitHub ----------------
+
+    private data class SharedPart(val name: String, val url: String, val size: Long) {
+        val author: String get() = name.substringBefore("__")
+    }
+
+    private val sharedBooksApi =
+        "https://api.github.com/repos/kemiso334-hub/ShiatiLibrary-Books/releases/latest"
+
+    private fun showSharedLibraryDialog() {
+        showProgressBar("جارٍ جلب قائمة المكتبة المشتركة...")
+        io.execute {
+            try {
+                val parts = fetchSharedParts()
+                runOnUiThread {
+                    hideProgress()
+                    if (parts.isEmpty()) {
+                        Toast.makeText(this, "لا أجزاء منشورة في المكتبة المشتركة بعد", Toast.LENGTH_LONG).show()
+                    } else {
+                        showSharedAuthorsDialog(parts)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    hideProgress()
+                    Toast.makeText(this, "فشل جلب قائمة المكتبة: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun fetchSharedParts(): List<SharedPart> {
+        val conn = NetURL(sharedBooksApi).openConnection() as HttpURLConnection
+        conn.setRequestProperty("User-Agent", "ShiatiLibraryVault")
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.connectTimeout = 30000
+        conn.readTimeout = 30000
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        val arr = JSONObject(text).optJSONArray("assets") ?: JSONArray()
+        val out = ArrayList<SharedPart>()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val name = a.optString("name")
+            if (!name.lowercase().endsWith(".fvault")) continue
+            out.add(SharedPart(name, a.optString("browser_download_url"), a.optLong("size")))
+        }
+        out.sortBy { it.name }
+        return out
+    }
+
+    private fun showSharedAuthorsDialog(parts: List<SharedPart>) {
+        fun fmtSize(s: Long): String = formatSize(s) ?: "$s بايت"
+        val totalSize = parts.sumOf { it.size }
+        val labels = ArrayList<String>()
+        labels.add("⬇ تنزيل كل الكتب (${parts.size} جزء — ${fmtSize(totalSize)})")
+        val byAuthor = parts.groupBy { it.author }
+        for ((author, ps) in byAuthor.entries.sortedByDescending { it.value.sumOf { p -> p.size } }) {
+            labels.add("$author (${ps.size} جزء — ${fmtSize(ps.sumOf { it.size })})")
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("المكتبة المشتركة — اختر ما تريد تنزيله")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val selected: List<SharedPart> = if (which == 0) parts else {
+                    val author = byAuthor.keys.sortedByDescending { a -> byAuthor[a]!!.sumOf { it.size } }[which - 1]
+                    byAuthor[author] ?: parts
+                }
+                val need = selected.sumOf { it.size }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("تنزيل المكتبة المشتركة؟")
+                    .setMessage("سيتم تنزيل ${selected.size} جزء (${fmtSize(need)}) واستيراد كتبه في مكتبتك. تأكد من وجود مساحة كافية ومن اتصال مستقر.")
+                    .setPositiveButton("تنزيل") { _, _ -> downloadSharedParts(selected) }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun downloadSharedParts(parts: List<SharedPart>) {
+        val totalBytes = parts.sumOf { it.size }
+        showProgressBar("جارٍ تنزيل المكتبة المشتركة...")
+        io.execute {
+            try {
+                val available = android.os.StatFs(filesDir.path).availableBytes
+                if (available < totalBytes + 100_000_000L) {
+                    runOnUiThread {
+                        hideProgress()
+                        Toast.makeText(this, "لا مساحة كافية على الجهاز لهذه الكتب", Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
+                }
+                val cacheDir = File(cacheDir, "shared-parts").apply { mkdirs() }
+                val baseDir = File(filesDir, "Books/shared").apply { mkdirs() }
+                var downloadedBytes = 0L
+                var imported = 0
+                for ((idx, part) in parts.withIndex()) {
+                    val dest = File(cacheDir, part.name)
+                    if (!(dest.exists() && dest.length() == part.size)) {
+                        downloadPartResumed(part, dest) { doneInPart ->
+                            val overall = downloadedBytes + doneInPart
+                            runOnUiThread {
+                                updateByteProgress(overall, totalBytes,
+                                    "تنزيل المكتبة المشتركة (جزء ${idx + 1} من ${parts.size})", part.name)
+                            }
+                        }
+                    }
+                    downloadedBytes += dest.length()
+                    imported += importSharedPart(dest, baseDir) { d, t, cur ->
+                        runOnUiThread {
+                            updateByteProgress(d, t,
+                                "استيراد جزء ${idx + 1} من ${parts.size}", cur)
+                        }
+                    }
+                    dest.delete()
+                }
+                runOnUiThread {
+                    hideProgress()
+                    Toast.makeText(this, "اكتملت المكتبة المشتركة: أُضيف $imported كتاب إلى مكتبتك", Toast.LENGTH_LONG).show()
+                    resetList()
+                    refreshCategories()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    hideProgress()
+                    Toast.makeText(this, "فشل التنزيل/الاستيراد: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun downloadPartResumed(part: SharedPart, dest: File, onProgress: (Long) -> Unit) {
+        val existing = if (dest.exists()) dest.length() else 0L
+        val conn = NetURL(part.url).openConnection() as HttpURLConnection
+        if (existing > 0 && existing < part.size) {
+            conn.setRequestProperty("Range", "bytes=$existing-")
+        }
+        conn.setRequestProperty("User-Agent", "ShiatiLibraryVault")
+        conn.connectTimeout = 30000
+        conn.readTimeout = 180000
+        conn.connect()
+        val code = conn.responseCode
+        val append = code == 206 && existing > 0
+        var done = if (append) existing else 0L
+        conn.inputStream.use { input ->
+            FileOutputStream(dest, append).use { output ->
+                val buf = ByteArray(1024 * 1024)
+                var n: Int
+                var lastNotify = 0L
+                while (input.read(buf).also { n = it } != -1) {
+                    output.write(buf, 0, n)
+                    done += n
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotify >= 120) {
+                        onProgress(done)
+                        lastNotify = now
+                    }
+                }
+            }
+        }
+        onProgress(done)
+        if (part.size > 0 && dest.length() != part.size) {
+            throw java.io.IOException("حجم الجزء ${part.name} غير مكتمل (${dest.length()}/${part.size})")
+        }
+    }
+
+    private fun importSharedPart(src: File, baseDir: File,
+                                 onProgress: (Long, Long, String?) -> Unit): Int {
+        val factory = object : VaultReader.OutputFactory {
+            override fun openOutput(entry: VaultEntry): java.io.OutputStream {
+                val f = File(baseDir, entry.relativePath)
+                f.parentFile?.mkdirs()
+                return FileOutputStream(f)
+            }
+            override fun discard(entry: VaultEntry) {
+                File(baseDir, entry.relativePath).delete()
+            }
+        }
+        val filter = object : VaultReader.EntryFilter {
+            override fun accept(entry: VaultEntry): Boolean {
+                if (entry.isFolder) return false
+                val ext = extensionOf(entry.relativePath)
+                return ext == "pdf" || ext == "doc" || ext == "docx"
+            }
+        }
+        val collected = ArrayList<VaultEntry>()
+        val listener = object : VaultReader.ProgressListener {
+            override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
+                onProgress(doneBytes, totalBytes, currentFile)
+            }
+        }
+        val restored = FileInputStream(src).use { input ->
+            VaultReader.restoreAll(input, factory, filter, collected, listener)
+        }
+        val batch = ArrayList<Book>()
+        for (e in collected) {
+            if (e.isFolder) continue
+            val ext = extensionOf(e.relativePath)
+            if (ext != "pdf" && ext != "doc" && ext != "docx") continue
+            val f = File(baseDir, e.relativePath)
+            if (!f.exists() || f.length() == 0L) continue
+            val author = e.relativePath.substringBefore('/')
+            val fileName = e.relativePath.substringAfterLast('/')
+            val title = fileName.substringBeforeLast('.', fileName)
+            batch.add(
+                Book(
+                    title = title,
+                    author = author,
+                    category = author,
+                    path = f.absolutePath,
+                    format = ext,
+                    size = f.length(),
+                    addedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        if (batch.isNotEmpty()) store.insertBooks(batch)
+        return restored
     }
 
     // ---------------- Progress ----------------
