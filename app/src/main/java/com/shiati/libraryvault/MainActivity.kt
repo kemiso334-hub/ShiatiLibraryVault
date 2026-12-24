@@ -11,8 +11,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -130,8 +133,13 @@ class MainActivity : AppCompatActivity() {
                 resetList()
             }
         }
-        // مسح تلقائي صامت للملفات الجديدة عند فتح التطبيق (PDF/DOC/DOCX في التخزين المشترك)
-        scanAndImportLocalPdfs(silent = true)
+        // فحص إذن إدارة الملفات قبل المسح التلقائي (مطلوب في Android 11+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            requestAllFilesAccessPermission()
+        } else {
+            // مسح تلقائي صامت للملفات الجديدة عند فتح التطبيق (PDF/DOC/DOCX في التخزين المشترك)
+            scanAndImportLocalPdfs(silent = true)
+        }
     }
 
     override fun onDestroy() {
@@ -264,8 +272,12 @@ class MainActivity : AppCompatActivity() {
 
         val btnRefresh = actionButton("🔄 تحديث", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
         btnRefresh.setOnClickListener {
-            showProgress("جارٍ مسح الهاتف للبحث عن ملفات PDF...")
-            scanAndImportLocalPdfs(silent = false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+                requestAllFilesAccessPermission()
+            } else {
+                showProgress("جارٍ مسح الهاتف للبحث عن ملفات PDF...")
+                scanAndImportLocalPdfs(silent = false)
+            }
         }
         actions.addView(btnRefresh)
 
@@ -1927,6 +1939,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     private data class PdfFileInfo(val name: String, val path: String, val size: Long)
+
+    // ================= إذن الوصول إلى جميع الملفات (Android 11+) =================
+
+    private const val REQUEST_ALL_FILES_ACCESS = 1006
+
+    /** يطلب من المستخدم منح إذن "الوصول إلى جميع الملفات" عبر إعدادات النظام. */
+    private fun requestAllFilesAccessPermission() {
+        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .setData(Uri.parse("package:${packageName}"))
+        startActivityForResult(intent, REQUEST_ALL_FILES_ACCESS)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
+            if (Environment.isExternalStorageManager()) {
+                // تم منح الإذن — ابدأ المسح
+                io.execute {
+                    scanAndImportLocalPdfs(silent = false)
+                }
+            } else {
+                Toast.makeText(
+                    this,
+                    "لا يمكن مسح الهاتف بدون إذن الوصول إلى الملفات. يرجى منح الإعداد > جميع الملفات للتطبيق.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
 
     companion object {
         const val PAGE_SIZE = 60
