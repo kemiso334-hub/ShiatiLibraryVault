@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         }
         // فحص إذن إدارة الملفات قبل المسح التلقائي (مطلوب في Android 11+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            requestAllFilesAccessPermission()
+            showStoragePermissionNeeded()
         } else {
             // مسح تلقائي صامت للملفات الجديدة عند فتح التطبيق (PDF/DOC/DOCX في التخزين المشترك)
             scanAndImportLocalPdfs(silent = true)
@@ -273,7 +273,7 @@ class MainActivity : AppCompatActivity() {
         val btnRefresh = actionButton("🔄 تحديث", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
         btnRefresh.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-                requestAllFilesAccessPermission()
+                showStoragePermissionNeeded()
             } else {
                 showProgress("جارٍ مسح الهاتف للبحث عن ملفات PDF...")
                 scanAndImportLocalPdfs(silent = false)
@@ -1854,22 +1854,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
-            if (Environment.isExternalStorageManager()) {
-                // تم منح الإذن — ابدأ المسح
-                io.execute {
-                    scanAndImportLocalPdfs(silent = false)
-                }
-            } else {
-                runOnUiThread {
-                    Toast.makeText(
-                        this,
-                        "لا يمكن مسح الهاتف بدون إذن الوصول إلى الملفات. يرجى منح الإعداد > جميع الملفات للتطبيق.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
     }
 
     // ================= مسح تلقائي للملفات في الهاتف =================
@@ -1958,14 +1942,22 @@ class MainActivity : AppCompatActivity() {
 
     // ================= إذن الوصول إلى جميع الملفات (Android 11+) =================
 
-    private const val REQUEST_ALL_FILES_ACCESS = 1006
-
-    /** يطلب من المستخدم منح إذن "الوصول إلى جميع الملفات" عبر إعدادات النظام. */
-    private fun requestAllFilesAccessPermission() {
-        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            .addCategory(Intent.CATEGORY_DEFAULT)
-            .setData(Uri.parse("package:${packageName}"))
-        startActivityForResult(intent, REQUEST_ALL_FILES_ACCESS)
+    /** يظهر تنبيه طلب الإذن ويفتح إعدادات "جميع الملفات" للتطبيق. */
+    private fun showStoragePermissionNeeded() {
+        runOnUiThread {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("إذن الوصول إلى الملفات مطلوب")
+                .setMessage("لتتمكن المكتبة من مسح الهاتف وعرض ملفات PDF تلقائياً، يرجى منح الإعداد > التطبيقات > شيعتي فولت > جميع الملفات.")
+                .setPositiveButton("فتح الإعدادات") { _, _ ->
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                        .addCategory(Intent.CATEGORY_DEFAULT)
+                        .setData(Uri.parse("package:${packageName}"))
+                    startActivity(intent)
+                }
+                .setNegativeButton("بعد ذلك", null)
+                .setCancelable(false)
+                .show()
+        }
     }
 
     companion object {
