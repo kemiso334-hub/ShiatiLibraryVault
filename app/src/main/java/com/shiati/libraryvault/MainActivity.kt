@@ -552,7 +552,7 @@ class MainActivity : AppCompatActivity() {
             val texts = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), 0, 0, 0)
-                weight = 1f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             card.addView(texts)
 
@@ -681,11 +681,8 @@ class MainActivity : AppCompatActivity() {
     private fun cardBg(is3d: Boolean): android.graphics.drawable.GradientDrawable {
         val bg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            cornerRadius = dp(14f)
+            cornerRadius = dp(14).toFloat()
             color = Color.parseColor("#F7FAF8")
-        }
-        if (is3d) {
-            bg.setShadowLayer(12f, 0f, dp(6f), Color.parseColor("#1A2A22"))
         }
         return bg
     }
@@ -694,11 +691,10 @@ class MainActivity : AppCompatActivity() {
     private fun coverFrame(): android.graphics.drawable.GradientDrawable {
         val d = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            cornerRadius = dp(8f)
+            cornerRadius = dp(8).toFloat()
             color = Color.parseColor("#DDE7DF")
-            setStroke(dp(2f), Color.parseColor("#B9C8BD"))
+            setStroke(dp(2), Color.parseColor("#B9C8BD"))
         }
-        d.setShadowLayer(6f, 0f, dp(3f), Color.parseColor("#1A2A22"))
         return d
     }
 
