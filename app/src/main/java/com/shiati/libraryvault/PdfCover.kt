@@ -71,7 +71,7 @@ object PdfCover {
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         val canvas = Canvas(bmp)
                         canvas.drawColor(Color.WHITE)
-                        page.render(bitmap = bmp, dest = null, transform = null, paint = null)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bmp
                     }
                 }
