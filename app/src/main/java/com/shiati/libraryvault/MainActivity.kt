@@ -24,6 +24,7 @@ import android.webkit.MimeTypeMap
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.io.File
@@ -346,7 +347,7 @@ class MainActivity : AppCompatActivity() {
 
         adapter = BookAdapter()
         recycler = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
+            layoutManager = GridLayoutManager(this@MainActivity, 3)
             this.adapter = this@MainActivity.adapter
             setHasFixedSize(true)
             itemAnimator = null
@@ -520,22 +521,24 @@ class MainActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             // 3D card: elevation shadow + rounded corners + gradient background
             val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 background = cardBg(is3d = true)
+                gravity = Gravity.CENTER_HORIZONTAL
             }
             val lp = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, dp(4), 0, dp(10))
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4))
             card.layoutParams = lp
 
-            val checkBox = CheckBox(this@MainActivity)
-            card.addView(checkBox)
+            val checkBox = CheckBox(this@MainActivity).apply {
+                visibility = View.GONE
+            }
 
             // Cover area (PDF first page) with a subtle 3D tilt/shadow on the image
             val cover = FrameLayout(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(96), dp(128))
+                layoutParams = LinearLayout.LayoutParams(dp(100), dp(130))
                 background = coverFrame()
                 elevation = 6f
                 addView(ImageView(this@MainActivity).apply {
@@ -551,45 +554,52 @@ class MainActivity : AppCompatActivity() {
 
             val texts = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setPadding(0, dp(6), 0, 0)
+                gravity = Gravity.CENTER_HORIZONTAL
             }
             card.addView(texts)
 
             val title = TextView(this@MainActivity).apply {
-                textSize = 17f
+                textSize = 12f
                 setTextColor(Color.parseColor("#14231B"))
                 setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
             }
             texts.addView(title)
 
             val author = TextView(this@MainActivity).apply {
-                textSize = 13f
+                textSize = 10f
                 setTextColor(Color.parseColor("#42564A"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
             }
             texts.addView(author)
 
             val meta = TextView(this@MainActivity).apply {
-                textSize = 12f
+                textSize = 9f
                 setTextColor(Color.parseColor("#64796B"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
             }
             texts.addView(meta)
 
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(6), 0, 0)
+                setPadding(0, dp(4), 0, 0)
             }
             fun smallBtn(label: String): Button {
                 val b = Button(this@MainActivity)
                 b.text = label
-                b.textSize = 13f
+                b.textSize = 9f
                 b.background = plainBg()
                 b.setTextColor(Color.parseColor("#0B6B44"))
-                b.setPadding(dp(6), dp(4), dp(6), dp(4))
+                b.setPadding(dp(2), dp(2), dp(2), dp(2))
                 val blp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                blp.setMargins(0, 0, dp(6), 0)
+                blp.setMargins(0, 0, dp(2), 0)
                 b.layoutParams = blp
                 return b
             }
@@ -1980,7 +1990,8 @@ class MainActivity : AppCompatActivity() {
             java.io.File("/storage/emulated/0/Download/كتبي"),
             java.io.File("/storage/emulated/0/Download"),
         )
-        val allowedExt = setOf("pdf", "doc", "docx")
+        val allowedExt = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                              "odt", "ods", "odp", "rtf", "txt")
         for (root in roots) {
             if (!root.exists() || !root.isDirectory) continue
             try {
