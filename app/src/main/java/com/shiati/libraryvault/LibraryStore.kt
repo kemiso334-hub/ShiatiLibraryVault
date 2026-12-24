@@ -220,6 +220,15 @@ class LibraryStore(context: Context) :
         }
     }
 
+    /** كل المسارات المسجلة حالياً في المكتبة (تُستخدم لتجنب التكرار عند المسح التلقائي). */
+    fun allPaths(): Set<String> {
+        val out = mutableSetOf<String>()
+        writableDatabase.rawQuery("SELECT path FROM books", null).use { c ->
+            while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
+        }
+        return out
+    }
+
     // ---------- Scoped streaming (export) ----------
 
     private fun scopeWhere(scope: Scope, query: String, category: String,

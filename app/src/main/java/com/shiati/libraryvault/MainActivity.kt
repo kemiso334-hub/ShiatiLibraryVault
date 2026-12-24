@@ -16,6 +16,7 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
@@ -129,6 +130,8 @@ class MainActivity : AppCompatActivity() {
                 resetList()
             }
         }
+        // مسح تلقائي صامت للملفات الجديدة عند فتح التطبيق (PDF/DOC/DOCX في التخزين المشترك)
+        scanAndImportLocalPdfs(silent = true)
     }
 
     override fun onDestroy() {
@@ -258,6 +261,13 @@ class MainActivity : AppCompatActivity() {
         val btnShared = actionButton("🌐 مشتركة", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
         btnShared.setOnClickListener { showSharedLibraryDialog() }
         actions.addView(btnShared)
+
+        val btnRefresh = actionButton("🔄 تحديث", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
+        btnRefresh.setOnClickListener {
+            showProgress("جارٍ مسح الهاتف للبحث عن ملفات PDF...")
+            scanAndImportLocalPdfs(silent = false)
+        }
+        actions.addView(btnRefresh)
 
         btnSelectMode = actionButton("تحديد وحذف", plainBg(), Color.parseColor("#14231B"))
         btnSelectMode.setOnClickListener { toggleSelectionMode() }
@@ -1833,6 +1843,90 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    // ================= مسح تلقائي للملفات في الهاتف =================
+
+    /** يبحث عن ملفات PDF/DOC/DOCX في التخزين المشترك ويضيف الجديد منها للمكتبة. */
+    private fun scanAndImportLocalPdfs(silent: Boolean) {
+        io.execute {
+            try {
+                val found = collectLocalPdfFiles()
+                val existing = store.allPaths()
+                val isPdf = { p: String ->
+                    val n = p.lowercase()
+                    n.endsWith(".pdf") || n.endsWith(".doc") || n.endsWith(".docx")
+                }
+                val newBooks = mutableListOf<Book>()
+                var skipped = 0
+                for (f in found) {
+                    if (!isPdf(f.path)) continue
+                    if (f.path in existing) { skipped++; continue }
+                    val dot = f.name.lastIndexOf('.')
+                    val title = if (dot > 0) f.name.substring(0, dot) else f.name
+                    newBooks.add(Book(
+                        title = title, author = "", category = "",
+                        path = f.path, format = "pdf",
+                        size = f.size, addedAt = System.currentTimeMillis()
+                    ))
+                }
+                var inserted = 0
+                if (newBooks.isNotEmpty()) inserted = store.insertBooks(newBooks)
+                runOnUiThread {
+                    hideProgress()
+                    if (!silent) {
+                        Toast.makeText(
+                            this,
+                            "تم التحديث: أُضيف $inserted كتاب جديد (تخطي $skipped موجود مسبقاً من أصل ${found.size} ملف)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    resetList()
+                    refreshCategories()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    hideProgress()
+                    if (!silent) {
+                        Toast.makeText(this, "فشل مسح الهاتف: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    /** يجمع ملفات PDF/DOC/DOCX من المجلدات المشتركة في الهاتف باستخدام MediaStore. */
+    private fun collectLocalPdfFiles(): MutableList<PdfFileInfo> {
+        val out = mutableListOf<PdfFileInfo>()
+        val uris = arrayOf(
+            MediaStore.Files.getContentUri("external")
+        )
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.DATA
+        )
+        val selection = "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
+                        "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
+                        "${MediaStore.Files.FileColumns.MIME_TYPE} = ?"
+        val selectionArgs = arrayOf("application/pdf",
+                                    "application/msword",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        for (uri in uris) {
+            contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0) ?: ""
+                    val size = cursor.getLong(1)
+                    val path = cursor.getString(2) ?: ""
+                    if (path.isNotBlank() && java.io.File(path).exists()) {
+                        out.add(PdfFileInfo(name, path, size))
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private data class PdfFileInfo(val name: String, val path: String, val size: Long)
 
     companion object {
         const val PAGE_SIZE = 60

@@ -2,7 +2,7 @@ name: Build ShiatiLibraryVault
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, libraryvault-dev ]
   workflow_dispatch:
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_B64" | base64 -d > $HOME/.android/release-keys/shiati-library-vault/shiati-library-vault-release.p12
           echo "SHIATI_LIBRARY_VAULT_RELEASE_KEYSTORE=$HOME/.android/release-keys/shiati-library-vault/shiati-library-vault-release.p12" >> $GITHUB_ENV
           echo "SHIATI_LIBRARY_VAULT_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> $GITHUB_ENV
-          echo "SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS:-shiati-library-vault-release}" >> $GITHUB_ENV
+          echo "SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> $GITHUB_ENV
           echo "Release signing configured"
 
       - name: Build Release APK and AAB
