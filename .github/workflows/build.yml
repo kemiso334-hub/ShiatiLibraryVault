@@ -49,38 +49,17 @@ jobs:
           echo "SHIATI_LIBRARY_VAULT_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> $GITHUB_ENV
           echo "Release signing configured"
 
-      - name: Build Release APK and AAB
-        env:
-          ANDROID_HOME: /opt/android-sdk
-        run: ./gradlew assembleRelease bundleRelease --no-daemon
-
-      - name: Build APK
+      - name: Build Debug APK
         env:
           ANDROID_HOME: /opt/android-sdk
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ShiatiLibraryVault-apk
+          name: ShiatiLibraryVault-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 30
-
-      - name: Upload Release APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ShiatiLibraryVault-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          retention-days: 30
-          if-no-files-found: ignore
-
-      - name: Upload Release AAB artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ShiatiLibraryVault-release-aab
-          path: app/build/outputs/bundle/release/*.aab
-          retention-days: 30
-          if-no-files-found: ignore
 
       - name: Publish to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
