@@ -685,7 +685,7 @@ class MainActivity : AppCompatActivity() {
             color = Color.parseColor("#F7FAF8")
         }
         if (3d) {
-            bg.setShadowLayer(12f, 0f, dp(6f), Color.parseColor("#1A2A22"), true)
+            bg.setShadowLayer(12f, 0f, dp(6f), Color.parseColor("#1A2A22"))
         }
         return bg
     }
@@ -698,7 +698,7 @@ class MainActivity : AppCompatActivity() {
             color = Color.parseColor("#DDE7DF")
             setStroke(dp(2f), Color.parseColor("#B9C8BD"))
         }
-        d.setShadowLayer(6f, 0f, dp(3f), Color.parseColor("#1A2A22"), true)
+        d.setShadowLayer(6f, 0f, dp(3f), Color.parseColor("#1A2A22"))
         return d
     }
 
