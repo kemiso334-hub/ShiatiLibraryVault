@@ -124,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         prefs = getSharedPreferences("shiati_prefs", Context.MODE_PRIVATE)
         readerInternal = prefs.getBoolean("reader_internal", true)
         store = LibraryStore(this)
+        PdfCover.init(applicationContext)
         setContentView(buildUi())
         io.execute {
             store.migrateLegacyPrefsIfNeeded(prefs)
@@ -517,19 +518,43 @@ class MainActivity : AppCompatActivity() {
         override fun getItemCount(): Int = items.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            // 3D card: elevation shadow + rounded corners + gradient background
             val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = plainBg()
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = cardBg(3d = true)
             }
             val lp = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, 0, 0, dp(8))
+            lp.setMargins(0, dp(4), 0, dp(10))
             card.layoutParams = lp
 
             val checkBox = CheckBox(this@MainActivity)
             card.addView(checkBox)
+
+            // Cover area (PDF first page) with a subtle 3D tilt/shadow on the image
+            val cover = FrameLayout(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(96), dp(128))
+                background = coverFrame()
+                elevation = 6f
+                addView(ImageView(this@MainActivity).apply {
+                    id = android.R.id.icon
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                })
+            }
+            card.addView(cover)
+
+            val texts = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, 0, 0)
+                weight = 1f
+            }
+            card.addView(texts)
 
             val title = TextView(this@MainActivity).apply {
                 textSize = 17f
@@ -538,19 +563,19 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            card.addView(title)
+            texts.addView(title)
 
             val author = TextView(this@MainActivity).apply {
                 textSize = 13f
                 setTextColor(Color.parseColor("#42564A"))
             }
-            card.addView(author)
+            texts.addView(author)
 
             val meta = TextView(this@MainActivity).apply {
                 textSize = 12f
                 setTextColor(Color.parseColor("#64796B"))
             }
-            card.addView(meta)
+            texts.addView(meta)
 
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -574,12 +599,26 @@ class MainActivity : AppCompatActivity() {
             val btnShare = smallBtn("تصدير")
             val btnDelete = smallBtn("حذف")
             row.addView(btnOpen); row.addView(btnShare); row.addView(btnDelete)
-            card.addView(row)
-            return VH(card, checkBox, title, author, meta, btnOpen, btnShare, btnDelete)
+            texts.addView(row)
+            return VH(card, checkBox, cover, title, author, meta, btnOpen, btnShare, btnDelete)
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
             val b = items[position]
+            // Load PDF cover (first page) on a background thread, cache it
+            val coverIv = h.cover.findViewById<android.widget.ImageView>(android.R.id.icon)
+            val coverPath = b.path
+            if (b.format.equals("pdf", ignoreCase = true) && coverPath.isNotBlank()) {
+                Thread {
+                    val bmp = PdfCover.cover(coverPath, this@MainActivity)
+                    mainHandler.post {
+                        if (bmp != null) coverIv.setImageBitmap(bmp)
+                    }
+                }.start()
+            } else {
+                h.cover.findViewById<android.widget.ImageView>(android.R.id.icon).setImageDrawable(null)
+            }
+
             h.title.text = if (b.title.isBlank()) "(بدون عنوان)" else b.title
             if (b.author.isNotEmpty()) {
                 h.author.visibility = View.VISIBLE
@@ -619,6 +658,7 @@ class MainActivity : AppCompatActivity() {
         inner class VH(
             val card: LinearLayout,
             val checkBox: CheckBox,
+            val cover: FrameLayout,
             val title: TextView,
             val author: TextView,
             val meta: TextView,
@@ -635,6 +675,31 @@ class MainActivity : AppCompatActivity() {
             size < 1024 * 1024 -> "${size / 1024} KB"
             else -> "${size / (1024 * 1024)} MB"
         }
+    }
+
+    /** Rounded rect background with shadow + gradient for a 3D-looking book card. */
+    private fun cardBg(3d: Boolean): android.graphics.drawable.GradientDrawable {
+        val bg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(14f)
+            color = Color.parseColor("#F7FAF8")
+        }
+        if (3d) {
+            bg.setShadowLayer(12f, 0f, dp(6f), Color.parseColor("#1A2A22"), true)
+        }
+        return bg
+    }
+
+    /** Rounded translucent frame behind the cover to give it a 3D "book" feel. */
+    private fun coverFrame(): android.graphics.drawable.GradientDrawable {
+        val d = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(8f)
+            color = Color.parseColor("#DDE7DF")
+            setStroke(dp(2f), Color.parseColor("#B9C8BD"))
+        }
+        d.setShadowLayer(6f, 0f, dp(3f), Color.parseColor("#1A2A22"), true)
+        return d
     }
 
     // ---------------- Open / share (external readers) ----------------
