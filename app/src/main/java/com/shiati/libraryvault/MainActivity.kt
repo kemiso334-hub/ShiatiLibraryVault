@@ -682,7 +682,7 @@ class MainActivity : AppCompatActivity() {
         val bg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = dp(14).toFloat()
-            color = Color.parseColor("#F7FAF8")
+            setColor(Color.parseColor("#F7FAF8"))
         }
         return bg
     }
@@ -692,7 +692,7 @@ class MainActivity : AppCompatActivity() {
         val d = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = dp(8).toFloat()
-            color = Color.parseColor("#DDE7DF")
+            setColor(Color.parseColor("#DDE7DF"))
             setStroke(dp(2), Color.parseColor("#B9C8BD"))
         }
         return d
