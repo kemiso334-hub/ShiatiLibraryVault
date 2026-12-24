@@ -1862,6 +1862,8 @@ class MainActivity : AppCompatActivity() {
     private fun scanAndImportLocalPdfs(silent: Boolean) {
         io.execute {
             try {
+                // إزالة التكرارات الموجودة مسبقاً (نفس العنوان والحجم)
+                val removed = store.removeDuplicates()
                 val found = collectLocalPdfFiles()
                 val existing = store.allPaths()
                 val isPdf = { p: String ->
@@ -1888,7 +1890,7 @@ class MainActivity : AppCompatActivity() {
                     if (!silent) {
                         Toast.makeText(
                             this,
-                            "تم التحديث: أُضيف $inserted كتاب جديد (تخطي $skipped موجود مسبقاً من أصل ${found.size} ملف)",
+                            "تم التحديث: أُضيف $inserted كتاب جديد (تخطي $skipped موجود مسبقاً، إزالة $removed تكرار من أصل ${found.size} ملف)",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -1906,33 +1908,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** يجمع ملفات PDF/DOC/DOCX من المجلدات المشتركة في الهاتف باستخدام MediaStore. */
+    /** يجمع ملفات PDF/DOC/DOCX من التخزين المشترك باستخدام File traversal (أكثر موثوقية من MediaStore). */
     private fun collectLocalPdfFiles(): MutableList<PdfFileInfo> {
         val out = mutableListOf<PdfFileInfo>()
-        val uris = arrayOf(
-            MediaStore.Files.getContentUri("external")
+        val seenPaths = mutableSetOf<String>()
+        val seenTitleSize = mutableSetOf<String>()
+        val roots = listOf(
+            java.io.File("/sdcard/Download/كتبي"),
+            java.io.File("/sdcard/Download"),
+            java.io.File("/storage/emulated/0/Download/كتبي"),
+            java.io.File("/storage/emulated/0/Download"),
         )
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns.DISPLAY_NAME,
-            MediaStore.Files.FileColumns.SIZE,
-            MediaStore.Files.FileColumns.DATA
-        )
-        val selection = "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
-                        "${MediaStore.Files.FileColumns.MIME_TYPE} = ? OR " +
-                        "${MediaStore.Files.FileColumns.MIME_TYPE} = ?"
-        val selectionArgs = arrayOf("application/pdf",
-                                    "application/msword",
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        for (uri in uris) {
-            contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val name = cursor.getString(0) ?: ""
-                    val size = cursor.getLong(1)
-                    val path = cursor.getString(2) ?: ""
-                    if (path.isNotBlank() && java.io.File(path).exists()) {
-                        out.add(PdfFileInfo(name, path, size))
-                    }
+        val allowedExt = setOf("pdf", "doc", "docx")
+        for (root in roots) {
+            if (!root.exists() || !root.isDirectory) continue
+            try {
+                root.walkTopDown().forEach { f ->
+                    if (!f.isFile) return@forEach
+                    val ext = f.extension.lowercase()
+                    if (ext !in allowedExt) return@forEach
+                    // استخدام canonicalPath لتجنب التكرار (sdcard vs storage/emulated/0)
+                    val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+                    if (canon in seenPaths) return@forEach
+                    // dedup by title+size to catch exact duplicates at different paths
+                    val key = "${f.name.lowercase()}_${f.length()}"
+                    if (key in seenTitleSize) return@forEach
+                    seenPaths.add(canon)
+                    seenTitleSize.add(key)
+                    out.add(PdfFileInfo(f.name, canon, f.length()))
                 }
+            } catch (e: Exception) {
+                // تجاهل أخطاء المسح (مثل Permission denied) وتابع
             }
         }
         return out

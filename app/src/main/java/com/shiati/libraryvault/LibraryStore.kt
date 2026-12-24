@@ -229,6 +229,22 @@ class LibraryStore(context: Context) :
         return out
     }
 
+    /** إزالة الكتب المكررة (نفس العنوان والحجم) من المكتبة، الاحتفاظ بالأول. */
+    fun removeDuplicates(): Int {
+        val db = writableDatabase
+        var removed = 0
+        db.beginTransaction()
+        try {
+            // إزالة الكتب التي لها نفس (title, size) مع id أكبر
+            val sql = "DELETE FROM books WHERE id NOT IN (SELECT MIN(id) FROM books GROUP BY title, size)"
+            removed = db.delete("books", "id NOT IN (SELECT MIN(id) FROM books GROUP BY title, size)", null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return removed
+    }
+
     // ---------- Scoped streaming (export) ----------
 
     private fun scopeWhere(scope: Scope, query: String, category: String,
