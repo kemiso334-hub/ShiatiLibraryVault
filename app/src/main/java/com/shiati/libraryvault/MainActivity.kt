@@ -1854,6 +1854,22 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
+            if (Environment.isExternalStorageManager()) {
+                // تم منح الإذن — ابدأ المسح
+                io.execute {
+                    scanAndImportLocalPdfs(silent = false)
+                }
+            } else {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "لا يمكن مسح الهاتف بدون إذن الوصول إلى الملفات. يرجى منح الإعداد > جميع الملفات للتطبيق.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     // ================= مسح تلقائي للملفات في الهاتف =================
@@ -1950,24 +1966,6 @@ class MainActivity : AppCompatActivity() {
             .addCategory(Intent.CATEGORY_DEFAULT)
             .setData(Uri.parse("package:${packageName}"))
         startActivityForResult(intent, REQUEST_ALL_FILES_ACCESS)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
-            if (Environment.isExternalStorageManager()) {
-                // تم منح الإذن — ابدأ المسح
-                io.execute {
-                    scanAndImportLocalPdfs(silent = false)
-                }
-            } else {
-                Toast.makeText(
-                    this,
-                    "لا يمكن مسح الهاتف بدون إذن الوصول إلى الملفات. يرجى منح الإعداد > جميع الملفات للتطبيق.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
     }
 
     companion object {
