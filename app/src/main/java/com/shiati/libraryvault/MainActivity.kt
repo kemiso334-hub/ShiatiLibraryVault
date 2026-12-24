@@ -615,18 +615,21 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(h: VH, position: Int) {
             val b = items[position]
-            // Load PDF cover (first page) on a background thread, cache it
             val coverIv = h.cover.findViewById<android.widget.ImageView>(android.R.id.icon)
+            // Clear previous cover to avoid showing stale image during recycling
+            coverIv.setImageDrawable(null)
+            coverIv.tag = b.id
             val coverPath = b.path
-            if (b.format.equals("pdf", ignoreCase = true) && coverPath.isNotBlank()) {
+            if (coverPath.isNotBlank() && coverPath.lowercase().endsWith(".pdf")) {
                 Thread {
                     val bmp = PdfCover.cover(coverPath, this@MainActivity)
                     mainHandler.post {
-                        if (bmp != null) coverIv.setImageBitmap(bmp)
+                        // Only set if this view still represents the same book
+                        if (coverIv.tag == b.id && bmp != null) {
+                            coverIv.setImageBitmap(bmp)
+                        }
                     }
                 }.start()
-            } else {
-                h.cover.findViewById<android.widget.ImageView>(android.R.id.icon).setImageDrawable(null)
             }
 
             h.title.text = if (b.title.isBlank()) "(بدون عنوان)" else b.title
@@ -1937,20 +1940,18 @@ class MainActivity : AppCompatActivity() {
                 val removed = store.removeDuplicates()
                 val found = collectLocalPdfFiles()
                 val existing = store.allPaths()
-                val isPdf = { p: String ->
-                    val n = p.lowercase()
-                    n.endsWith(".pdf") || n.endsWith(".doc") || n.endsWith(".docx")
-                }
+                val officeExt = setOf("pdf","doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","txt")
                 val newBooks = mutableListOf<Book>()
                 var skipped = 0
                 for (f in found) {
-                    if (!isPdf(f.path)) continue
+                    val ext = f.path.substringAfterLast('.', "").lowercase()
+                    if (ext !in officeExt) continue
                     if (f.path in existing) { skipped++; continue }
                     val dot = f.name.lastIndexOf('.')
                     val title = if (dot > 0) f.name.substring(0, dot) else f.name
                     newBooks.add(Book(
                         title = title, author = "", category = "",
-                        path = f.path, format = "pdf",
+                        path = f.path, format = ext,
                         size = f.size, addedAt = System.currentTimeMillis()
                     ))
                 }
