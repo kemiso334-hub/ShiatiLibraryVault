@@ -522,7 +522,7 @@ class MainActivity : AppCompatActivity() {
             val card = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = cardBg(3d = true)
+                background = cardBg(is3d = true)
             }
             val lp = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -678,13 +678,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Rounded rect background with shadow + gradient for a 3D-looking book card. */
-    private fun cardBg(3d: Boolean): android.graphics.drawable.GradientDrawable {
+    private fun cardBg(is3d: Boolean): android.graphics.drawable.GradientDrawable {
         val bg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = dp(14f)
             color = Color.parseColor("#F7FAF8")
         }
-        if (3d) {
+        if (is3d) {
             bg.setShadowLayer(12f, 0f, dp(6f), Color.parseColor("#1A2A22"))
         }
         return bg
