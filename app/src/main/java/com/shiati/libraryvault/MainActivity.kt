@@ -1945,13 +1945,25 @@ class MainActivity : AppCompatActivity() {
                 var skipped = 0
                 for (f in found) {
                     val ext = f.path.substringAfterLast('.', "").lowercase()
-                    if (ext !in officeExt) continue
+                    // detect PDF by content if no extension
+                    val isPdfContent = if (ext !in officeExt) {
+                        try {
+                            val buf = ByteArray(5)
+                            java.io.File(f.path).inputStream().use { it.read(buf) }
+                            String(buf) == "%PDF-"
+                        } catch (e: Exception) { false }
+                    } else false
+                    val format = when {
+                        isPdfContent -> "pdf"
+                        ext in officeExt -> ext
+                        else -> continue  // skip unknown formats
+                    }
                     if (f.path in existing) { skipped++; continue }
                     val dot = f.name.lastIndexOf('.')
                     val title = if (dot > 0) f.name.substring(0, dot) else f.name
                     newBooks.add(Book(
                         title = title, author = "", category = "",
-                        path = f.path, format = ext,
+                        path = f.path, format = format,
                         size = f.size, addedAt = System.currentTimeMillis()
                     ))
                 }
@@ -1999,7 +2011,14 @@ class MainActivity : AppCompatActivity() {
                 root.walkTopDown().forEach { f ->
                     if (!f.isFile) return@forEach
                     val ext = f.extension.lowercase()
-                    if (ext !in allowedExt) return@forEach
+                    // detect PDF by magic bytes even without .pdf extension
+                    val isPdfByContent = try {
+                        val buf = ByteArray(5)
+                        f.inputStream().use { it.read(buf) }
+                        String(buf) == "%PDF-"
+                    } catch (e: Exception) { false }
+                    val isOfficeExt = ext in allowedExt
+                    if (!isPdfByContent && !isOfficeExt) return@forEach
                     // استخدام canonicalPath لتجنب التكرار (sdcard vs storage/emulated/0)
                     val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
                     if (canon in seenPaths) return@forEach

@@ -36,7 +36,14 @@ object PdfCover {
 
     /** Returns the cover bitmap for the PDF at [path], or null if not a PDF / render fails. */
     fun cover(path: String, context: Context): Bitmap? {
-        if (path.isEmpty() || !path.endsWith(".pdf", ignoreCase = true)) return null
+        if (path.isEmpty()) return null
+        // Check if it's a PDF by extension or content
+        val isPdf = path.endsWith(".pdf", ignoreCase = true) || try {
+            val buf = ByteArray(5)
+            java.io.File(path).inputStream().use { it.read(buf) }
+            String(buf) == "%PDF-"
+        } catch (e: Exception) { false }
+        if (!isPdf) return null
         val key = path
         cache.get(key)?.let { return it }
 
