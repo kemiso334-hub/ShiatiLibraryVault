@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         b.textSize = 13f
         b.setTextColor(textColor)
         b.background = bg
-        b.setPadding(dp(6), dp(8), dp(6), dp(8))
+        b.setPadding(dp(6), dp(4), dp(6), dp(4))
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.setMargins(dp(4), 0, dp(4), 0)
         b.layoutParams = lp
@@ -196,7 +196,7 @@ class MainActivity : AppCompatActivity() {
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, dp(10), 0, 0)
+            lp.setMargins(0, dp(6), 0, 0)
             layoutParams = lp
         }
         searchBox.addTextChangedListener(object : android.text.TextWatcher {
@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
         val sortLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        sortLp.setMargins(0, dp(6), 0, 0)
+        sortLp.setMargins(0, dp(4), 0, 0)
         sortRow.layoutParams = sortLp
         sortRow.addView(TextView(this).apply {
             text = "ترتيب:"
@@ -247,7 +247,7 @@ class MainActivity : AppCompatActivity() {
         val actLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        actLp.setMargins(0, dp(8), 0, 0)
+        actLp.setMargins(0, dp(4), 0, 0)
         actions.layoutParams = actLp
 
         val btnImport = actionButton("⬇ استيراد", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
@@ -278,11 +278,11 @@ class MainActivity : AppCompatActivity() {
         btnReaderMode = Button(this).apply {
             textSize = 13f
             background = plainBg()
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, dp(6), 0, 0)
+            lp.setMargins(0, dp(4), 0, 0)
             layoutParams = lp
             setOnClickListener {
                 readerInternal = !readerInternal
@@ -328,7 +328,7 @@ class MainActivity : AppCompatActivity() {
         countText = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.parseColor("#64796B"))
-            setPadding(0, dp(8), 0, dp(4))
+            setPadding(0, dp(4), 0, dp(4))
         }
         root.addView(countText)
 
