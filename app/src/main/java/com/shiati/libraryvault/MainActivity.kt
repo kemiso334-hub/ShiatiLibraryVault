@@ -31,10 +31,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL as NetURL
-import org.json.JSONArray
-import org.json.JSONObject
 import com.shiati.libraryvault.vault.VaultEntry
 import com.shiati.libraryvault.vault.VaultReader
 import com.shiati.libraryvault.vault.VaultWriter
@@ -100,13 +96,7 @@ class MainActivity : AppCompatActivity() {
         "الأقدم إضافة", "الأكبر حجماً", "الأصغر حجماً"
     )
 
-    // MIME types allowed for individual file import (PDF, DOC, DOCX only)
-    private val allowedImportMimes = arrayOf(
-        "application/pdf",
-        "application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    )
-
+    // MIME types allowed for individual file import (all supported formats)
     private val allMimes = arrayOf(
         "application/pdf", "application/msword",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -117,7 +107,7 @@ class MainActivity : AppCompatActivity() {
         "application/vnd.oasis.opendocument.text",
         "application/vnd.oasis.opendocument.spreadsheet",
         "application/vnd.oasis.opendocument.presentation",
-        "application/rtf", "text/plain"
+        "application/rtf", "text/plain", "text/csv", "text/html", "text/markdown"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,7 +130,7 @@ class MainActivity : AppCompatActivity() {
             showStoragePermissionNeeded()
         } else {
             // مسح تلقائي صامت للملفات الجديدة عند فتح التطبيق (PDF/DOC/DOCX في التخزين المشترك)
-            scanAndImportLocalPdfs(silent = true)
+            syncScan(silent = true)
         }
     }
 
@@ -173,11 +163,11 @@ class MainActivity : AppCompatActivity() {
     private fun actionButton(text: String, bg: GradientDrawable, textColor: Int): Button {
         val b = Button(this)
         b.text = text
-        b.textSize = 15f
+        b.textSize = 13f
         b.setTextColor(textColor)
         b.background = bg
-        b.setPadding(dp(8), dp(10), dp(8), dp(10))
-        val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        b.setPadding(dp(6), dp(8), dp(6), dp(8))
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.setMargins(dp(4), 0, dp(4), 0)
         b.layoutParams = lp
         return b
@@ -199,7 +189,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         searchBox = EditText(this).apply {
-            hint = "بحث: عنوان أو مؤلف"
+            hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
             setSingleLine(true)
             setBackground(plainBg())
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -268,17 +258,14 @@ class MainActivity : AppCompatActivity() {
         btnExport.setOnClickListener { showExportDialog() }
         actions.addView(btnExport)
 
-        val btnShared = actionButton("🌐 مشتركة", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
-        btnShared.setOnClickListener { showSharedLibraryDialog() }
-        actions.addView(btnShared)
 
         val btnRefresh = actionButton("🔄 تحديث", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
         btnRefresh.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
                 showStoragePermissionNeeded()
             } else {
-                showProgress("جارٍ مسح الهاتف للبحث عن ملفات PDF...")
-                scanAndImportLocalPdfs(silent = false)
+                showProgress("جارٍ مسح الهاتف...")
+                syncScan(silent = false)
             }
         }
         actions.addView(btnRefresh)
@@ -347,7 +334,7 @@ class MainActivity : AppCompatActivity() {
 
         adapter = BookAdapter()
         recycler = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@MainActivity, 3)
+            layoutManager = GridLayoutManager(this@MainActivity, 2)
             this.adapter = this@MainActivity.adapter
             setHasFixedSize(true)
             itemAnimator = null
@@ -538,7 +525,7 @@ class MainActivity : AppCompatActivity() {
 
             // Cover area (PDF first page) with a subtle 3D tilt/shadow on the image
             val cover = FrameLayout(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(100), dp(130))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
                 background = coverFrame()
                 elevation = 6f
                 addView(ImageView(this@MainActivity).apply {
@@ -569,6 +556,15 @@ class MainActivity : AppCompatActivity() {
             }
             texts.addView(title)
 
+            val folder = TextView(this@MainActivity).apply {
+                textSize = 10f
+                setTextColor(Color.parseColor("#42564A"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+            }
+            texts.addView(folder)
+
             val author = TextView(this@MainActivity).apply {
                 textSize = 10f
                 setTextColor(Color.parseColor("#42564A"))
@@ -598,7 +594,7 @@ class MainActivity : AppCompatActivity() {
                 b.background = plainBg()
                 b.setTextColor(Color.parseColor("#0B6B44"))
                 b.setPadding(dp(2), dp(2), dp(2), dp(2))
-                val blp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 blp.setMargins(0, 0, dp(2), 0)
                 b.layoutParams = blp
                 return b
@@ -610,7 +606,7 @@ class MainActivity : AppCompatActivity() {
             val btnDelete = smallBtn("حذف")
             row.addView(btnOpen); row.addView(btnShare); row.addView(btnDelete)
             texts.addView(row)
-            return VH(card, checkBox, cover, title, author, meta, btnOpen, btnShare, btnDelete)
+            return VH(card, checkBox, cover, title, folder, author, meta, btnOpen, btnShare, btnDelete)
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
@@ -619,20 +615,11 @@ class MainActivity : AppCompatActivity() {
             // Clear previous cover to avoid showing stale image during recycling
             coverIv.setImageDrawable(null)
             coverIv.tag = b.id
-            val coverPath = b.path
-            if (coverPath.isNotBlank() && coverPath.lowercase().endsWith(".pdf")) {
-                Thread {
-                    val bmp = PdfCover.cover(coverPath, this@MainActivity)
-                    mainHandler.post {
-                        // Only set if this view still represents the same book
-                        if (coverIv.tag == b.id && bmp != null) {
-                            coverIv.setImageBitmap(bmp)
-                        }
-                    }
-                }.start()
-            }
+            loadCover(b, coverIv)
 
             h.title.text = if (b.title.isBlank()) "(بدون عنوان)" else b.title
+            h.folder.text = folderNameOf(b.path)
+            h.folder.visibility = if (h.folder.text.isNullOrEmpty()) View.GONE else View.VISIBLE
             if (b.author.isNotEmpty()) {
                 h.author.visibility = View.VISIBLE
                 h.author.text = "المؤلف: ${b.author}"
@@ -673,6 +660,7 @@ class MainActivity : AppCompatActivity() {
             val checkBox: CheckBox,
             val cover: FrameLayout,
             val title: TextView,
+            val folder: TextView,
             val author: TextView,
             val meta: TextView,
             val btnOpen: Button,
@@ -727,6 +715,9 @@ class MainActivity : AppCompatActivity() {
             "odp" -> "application/vnd.oasis.opendocument.presentation"
             "rtf" -> "application/rtf"
             "txt" -> "text/plain"
+            "csv" -> "text/csv"
+            "html" -> "text/html"
+            "md" -> "text/markdown"
             else -> {
                 val ext = extensionOf(b.path).lowercase()
                 MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
@@ -739,6 +730,15 @@ class MainActivity : AppCompatActivity() {
         val dot = clean.lastIndexOf('.')
         val slash = clean.lastIndexOf('/')
         return if (dot > slash && dot >= 0) clean.substring(dot + 1) else ""
+    }
+
+    private fun folderNameOf(path: String): String {
+        val clean = path.substringBefore('?')
+        val idx = clean.lastIndexOf('/')
+        if (idx <= 0) return ""
+        val dir = clean.substring(0, idx)
+        val idx2 = dir.lastIndexOf('/')
+        return if (idx2 >= 0) dir.substring(idx2 + 1) else dir
     }
 
     private fun grantableUri(b: Book): Uri {
@@ -755,6 +755,42 @@ class MainActivity : AppCompatActivity() {
         b.path.startsWith("content://") -> null
         b.path.startsWith("file://") -> Uri.parse(b.path).path?.let { File(it) }
         else -> File(b.path)
+    }
+
+    /** Loads a cover thumbnail for any supported format (PDF first page,
+     *  office placeholder, text preview for TXT/MD/RTF/CSV/HTML). */
+    private fun loadCover(b: Book, iv: android.widget.ImageView) {
+        iv.tag = b.id
+        iv.setImageDrawable(null)
+        val f = localFileOf(b)
+        if (f == null || !f.exists()) {
+            iv.setImageResource(android.R.drawable.ic_menu_gallery)
+            return
+        }
+        val fmt = b.format.lowercase()
+        if (fmt == "pdf") {
+            Thread {
+                val bmp = PdfCover.cover(b.path, this@MainActivity)
+                mainHandler.post {
+                    // Only set if this view still represents the same book
+                    if (iv.tag == b.id) {
+                        if (bmp != null) iv.setImageBitmap(bmp)
+                        else iv.setImageResource(android.R.drawable.ic_menu_gallery)
+                    }
+                }
+            }.start()
+        } else {
+            val bmp = when (fmt) {
+                "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp" -> ThumbProvider.officeThumb(fmt)
+                else -> ThumbProvider.textThumb(f)
+            }
+            mainHandler.post {
+                if (iv.tag == b.id) {
+                    if (bmp != null) iv.setImageBitmap(bmp)
+                    else iv.setImageResource(android.R.drawable.ic_menu_gallery)
+                }
+            }
+        }
     }
 
     private fun openBook(b: Book) {
@@ -1262,7 +1298,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showImportDialog() {
         val types = arrayOf(
-            "ملفات كتب / مستندات (PDF, DOC, DOCX)",
+            "ملفات كتب / مستندات (PDF, DOC, DOCX, TXT, MD, RTF, CSV, HTML, XLS, XLSX, PPT, PPTX, ODT, ODS, ODP)",
             "ملف نسخة احتياطية (.fvault)"
         )
         android.app.AlertDialog.Builder(this)
@@ -1272,7 +1308,7 @@ class MainActivity : AppCompatActivity() {
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
-                        putExtra(Intent.EXTRA_MIME_TYPES, allowedImportMimes)
+                        putExtra(Intent.EXTRA_MIME_TYPES, allMimes)
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }
                     startActivityForResult(intent, 1001)
@@ -1343,13 +1379,22 @@ class MainActivity : AppCompatActivity() {
                             "application/pdf" -> "pdf"
                             "application/msword" -> "doc"
                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                            "application/vnd.ms-excel" -> "xls"
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+                            "application/vnd.ms-powerpoint" -> "ppt"
+                            "application/vnd.openxmlformats-officedocument.presentationml.presentation" -> "pptx"
+                            "application/vnd.oasis.opendocument.text" -> "odt"
+                            "application/vnd.oasis.opendocument.spreadsheet" -> "ods"
+                            "application/vnd.oasis.opendocument.presentation" -> "odp"
+                            "text/plain" -> "txt"
                             else -> ""
                         }
                     }
-                    if (ext !in setOf("pdf", "doc", "docx")) { skipped++; continue }
+                    if (ext !in UnifiedFileDiscovery.supportedExts) { skipped++; continue }
+                    val title = name.substringBeforeLast('.', "")
                     batch.add(
                         Book(
-                            title = name, author = "", category = "",
+                            title = title, author = "", category = "",
                             path = uri.toString(), format = ext,
                             size = querySize(uri), addedAt = System.currentTimeMillis()
                         )
@@ -1469,326 +1514,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "فشل الاستعادة: ${failure.message}", Toast.LENGTH_LONG).show()
             }
         }
-    }
-
-    // ---------------- المكتبة المشتركة: تنزيل أجزاء fvault من GitHub ----------------
-
-    private data class SharedPart(val name: String, val url: String, val size: Long) {
-        val author: String get() = name.substringBefore("__")
-    }
-
-    private val sharedBooksApi =
-        "https://api.github.com/repos/kemiso334-hub/ShiatiLibrary-Books/releases/latest"
-
-    private fun showSharedLibraryDialog() {
-        showProgressBar("جارٍ جلب قائمة المكتبة المشتركة...")
-        io.execute {
-            try {
-                val parts = fetchSharedParts()
-                runOnUiThread {
-                    hideProgress()
-                    if (parts.isEmpty()) {
-                        Toast.makeText(this, "لا أجزاء منشورة في المكتبة المشتركة بعد", Toast.LENGTH_LONG).show()
-                    } else {
-                        showSharedAuthorsDialog(parts)
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    hideProgress()
-                    Toast.makeText(this, "فشل جلب قائمة المكتبة: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
-
-    private fun fetchSharedParts(): List<SharedPart> {
-        val conn = NetURL(sharedBooksApi).openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", "ShiatiLibraryVault")
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        conn.connectTimeout = 30000
-        conn.readTimeout = 30000
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        val arr = JSONObject(text).optJSONArray("assets") ?: JSONArray()
-        val out = ArrayList<SharedPart>()
-        for (i in 0 until arr.length()) {
-            val a = arr.optJSONObject(i) ?: continue
-            val name = a.optString("name")
-            if (!name.lowercase().endsWith(".fvault")) continue
-            out.add(SharedPart(name, a.optString("browser_download_url"), a.optLong("size")))
-        }
-        out.sortBy { it.name }
-        return out
-    }
-
-    private fun showSharedAuthorsDialog(parts: List<SharedPart>) {
-        fun fmtSize(s: Long): String = formatSize(s) ?: "$s بايت"
-        val totalSize = parts.sumOf { it.size }
-        val labels = ArrayList<String>()
-        labels.add("⬇ تنزيل كل الكتب (${parts.size} جزء — ${fmtSize(totalSize)})")
-        val byAuthor = parts.groupBy { it.author }
-        for ((author, ps) in byAuthor.entries.sortedByDescending { it.value.sumOf { p -> p.size } }) {
-            labels.add("$author (${ps.size} جزء — ${fmtSize(ps.sumOf { it.size })})")
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("المكتبة المشتركة — اختر ما تريد تنزيله")
-            .setItems(labels.toTypedArray()) { _, which ->
-                val selected: List<SharedPart> = if (which == 0) parts else {
-                    val author = byAuthor.keys.sortedByDescending { a -> byAuthor[a]!!.sumOf { it.size } }[which - 1]
-                    byAuthor[author] ?: parts
-                }
-                val need = selected.sumOf { it.size }
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("تنزيل المكتبة المشتركة؟")
-                    .setMessage("سيتم تنزيل ${selected.size} جزء (${fmtSize(need)}) واستيراد كتبه في مكتبتك. تأكد من وجود مساحة كافية ومن اتصال مستقر.")
-                    .setPositiveButton("تنزيل") { _, _ -> downloadSharedParts(selected) }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
-            }
-            .setNegativeButton("إغلاق", null)
-            .show()
-    }
-
-    // حالة حوار التنزيل المشترك: إيقاف مؤقت/استئناف وإلغاء
-    private var sharedDialog: android.app.AlertDialog? = null
-    private var sharedMsgView: TextView? = null
-    private var sharedBarView: ProgressBar? = null
-    private var sharedPauseBtn: Button? = null
-    @Volatile private var sharedPaused = false
-    @Volatile private var sharedCancelled = false
-
-    private fun showSharedProgressDialog() {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(8))
-        }
-        sharedMsgView = TextView(this).apply {
-            text = "جارٍ تنزيل المكتبة المشتركة..."
-            textSize = 15f
-            setTextColor(Color.parseColor("#14231B"))
-        }
-        container.addView(sharedMsgView)
-        sharedBarView = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            isIndeterminate = true
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, dp(10), 0, dp(10))
-            layoutParams = lp
-        }
-        container.addView(sharedBarView)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        sharedPauseBtn = Button(this).apply {
-            text = "⏸ إيقاف مؤقت"
-            isAllCaps = false
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            lp.setMargins(dp(4), 0, dp(4), 0)
-            layoutParams = lp
-            setOnClickListener {
-                sharedPaused = !sharedPaused
-                text = if (sharedPaused) "▶ استئناف" else "⏸ إيقاف مؤقت"
-                if (sharedPaused) sharedMsgView?.text = "موقوف مؤقتاً — اضغط «استئناف» للمتابعة من حيث توقفت"
-            }
-        }
-        row.addView(sharedPauseBtn)
-        val cancelBtn = Button(this).apply {
-            text = "✕ إلغاء التنزيل"
-            isAllCaps = false
-            setTextColor(Color.parseColor("#C62828"))
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            lp.setMargins(dp(4), 0, dp(4), 0)
-            layoutParams = lp
-            setOnClickListener {
-                sharedCancelled = true
-                sharedPaused = false
-            }
-        }
-        row.addView(cancelBtn)
-        container.addView(row)
-        sharedDialog = android.app.AlertDialog.Builder(this)
-            .setTitle("المكتبة المشتركة")
-            .setView(container)
-            .setCancelable(false)
-            .create()
-        sharedDialog?.show()
-    }
-
-    private fun hideSharedProgress() {
-        try { sharedDialog?.dismiss() } catch (ignored: Exception) {}
-        sharedDialog = null
-    }
-
-    private fun updateSharedProgress(done: Long, total: Long, prefix: String, currentFile: String?) {
-        val bar = sharedBarView ?: return
-        val msg = sharedMsgView ?: return
-        if (total > 0) {
-            bar.isIndeterminate = false
-            val pct = (done * 100 / total).toInt().coerceIn(0, 100)
-            bar.progress = pct
-            val sb = StringBuilder()
-            sb.append(if (sharedPaused) "موقوف مؤقتاً — " else "").append(prefix).append(" ").append(pct).append("%")
-            val ds = formatSize(done); val ts = formatSize(total)
-            if (ds != null && ts != null) sb.append(" — ").append(ds).append(" / ").append(ts)
-            if (!currentFile.isNullOrEmpty()) sb.append("\n").append(currentFile)
-            msg.text = sb.toString()
-        } else {
-            msg.text = prefix
-        }
-    }
-
-    private fun downloadSharedParts(parts: List<SharedPart>) {
-        val totalBytes = parts.sumOf { it.size }
-        sharedPaused = false
-        sharedCancelled = false
-        showSharedProgressDialog()
-        io.execute {
-            try {
-                val available = android.os.StatFs(filesDir.path).availableBytes
-                if (available < totalBytes + 100_000_000L) {
-                    runOnUiThread {
-                        hideSharedProgress()
-                        Toast.makeText(this, "لا مساحة كافية على الجهاز لهذه الكتب", Toast.LENGTH_LONG).show()
-                    }
-                    return@execute
-                }
-                val cacheDir = File(cacheDir, "shared-parts").apply { mkdirs() }
-                val baseDir = File(filesDir, "Books/shared").apply { mkdirs() }
-                var downloadedBytes = 0L
-                var imported = 0
-                for ((idx, part) in parts.withIndex()) {
-                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
-                    val dest = File(cacheDir, part.name)
-                    if (!(dest.exists() && dest.length() == part.size)) {
-                        downloadPartResumed(part, dest) { doneInPart ->
-                            val overall = downloadedBytes + doneInPart
-                            runOnUiThread {
-                                updateSharedProgress(overall, totalBytes,
-                                    "تنزيل المكتبة المشتركة (جزء ${idx + 1} من ${parts.size})", part.name)
-                            }
-                        }
-                    }
-                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
-                    downloadedBytes += dest.length()
-                    imported += importSharedPart(dest, baseDir) { d, t, cur ->
-                        runOnUiThread {
-                            updateSharedProgress(d, t,
-                                "استيراد جزء ${idx + 1} من ${parts.size}", cur)
-                        }
-                    }
-                    dest.delete()
-                }
-                runOnUiThread {
-                    hideSharedProgress()
-                    Toast.makeText(this, "اكتملت المكتبة المشتركة: أُضيف $imported كتاب إلى مكتبتك", Toast.LENGTH_LONG).show()
-                    resetList()
-                    refreshCategories()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    hideSharedProgress()
-                    if (sharedCancelled) {
-                        Toast.makeText(this, "أُلغي التنزيل — يمكنك إعادة التنزيل لاحقاً وسيكمل من حيث توقف", Toast.LENGTH_LONG).show()
-                    } else {
-                        Toast.makeText(this, "فشل التنزيل/الاستيراد: ${e.message}", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun downloadPartResumed(part: SharedPart, dest: File, onProgress: (Long) -> Unit) {
-        val existing = if (dest.exists()) dest.length() else 0L
-        val conn = NetURL(part.url).openConnection() as HttpURLConnection
-        if (existing > 0 && existing < part.size) {
-            conn.setRequestProperty("Range", "bytes=$existing-")
-        }
-        conn.setRequestProperty("User-Agent", "ShiatiLibraryVault")
-        conn.connectTimeout = 30000
-        conn.readTimeout = 180000
-        conn.connect()
-        val code = conn.responseCode
-        val append = code == 206 && existing > 0
-        var done = if (append) existing else 0L
-        conn.inputStream.use { input ->
-            FileOutputStream(dest, append).use { output ->
-                val buf = ByteArray(1024 * 1024)
-                var n: Int
-                var lastNotify = 0L
-                while (input.read(buf).also { n = it } != -1) {
-                    while (sharedPaused && !sharedCancelled) {
-                        try { Thread.sleep(200) } catch (ie: InterruptedException) { break }
-                    }
-                    if (sharedCancelled) throw java.io.InterruptedIOException("cancelled")
-                    output.write(buf, 0, n)
-                    done += n
-                    val now = System.currentTimeMillis()
-                    if (now - lastNotify >= 120) {
-                        onProgress(done)
-                        lastNotify = now
-                    }
-                }
-            }
-        }
-        onProgress(done)
-        if (part.size > 0 && dest.length() != part.size) {
-            throw java.io.IOException("حجم الجزء ${part.name} غير مكتمل (${dest.length()}/${part.size})")
-        }
-    }
-
-    private fun importSharedPart(src: File, baseDir: File,
-                                 onProgress: (Long, Long, String?) -> Unit): Int {
-        val factory = object : VaultReader.OutputFactory {
-            override fun openOutput(entry: VaultEntry): java.io.OutputStream {
-                val f = File(baseDir, entry.relativePath)
-                f.parentFile?.mkdirs()
-                return FileOutputStream(f)
-            }
-            override fun discard(entry: VaultEntry) {
-                File(baseDir, entry.relativePath).delete()
-            }
-        }
-        val filter = object : VaultReader.EntryFilter {
-            override fun accept(entry: VaultEntry): Boolean {
-                if (entry.isFolder) return false
-                val ext = extensionOf(entry.relativePath)
-                return ext == "pdf" || ext == "doc" || ext == "docx"
-            }
-        }
-        val collected = ArrayList<VaultEntry>()
-        val listener = object : VaultReader.ProgressListener {
-            override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
-                onProgress(doneBytes, totalBytes, currentFile)
-            }
-        }
-        val restored = FileInputStream(src).use { input ->
-            VaultReader.restoreAll(input, factory, filter, collected, listener)
-        }
-        val batch = ArrayList<Book>()
-        for (e in collected) {
-            if (e.isFolder) continue
-            val ext = extensionOf(e.relativePath)
-            if (ext != "pdf" && ext != "doc" && ext != "docx") continue
-            val f = File(baseDir, e.relativePath)
-            if (!f.exists() || f.length() == 0L) continue
-            val author = e.relativePath.substringBefore('/')
-            val fileName = e.relativePath.substringAfterLast('/')
-            val title = fileName.substringBeforeLast('.', fileName)
-            batch.add(
-                Book(
-                    title = title,
-                    author = author,
-                    category = author,
-                    path = f.absolutePath,
-                    format = ext,
-                    size = f.length(),
-                    addedAt = System.currentTimeMillis()
-                )
-            )
-        }
-        if (batch.isNotEmpty()) store.insertBooks(batch)
-        return restored
     }
 
     // ---------------- Progress ----------------
@@ -1932,111 +1657,46 @@ class MainActivity : AppCompatActivity() {
 
     // ================= مسح تلقائي للملفات في الهاتف =================
 
-    /** يبحث عن ملفات PDF/DOC/DOCX في التخزين المشترك ويضيف الجديد منها للمكتبة. */
-    private fun scanAndImportLocalPdfs(silent: Boolean) {
+    /** يبحث عن كل الصيغ المدعومة (PDF/DOC/DOCX/TXT/MD/RTF/CSV/HTML/...) في
+     *  مصادر التخزين التي يسمح بها Android، ويضيف الملفات الجديدة ويحذف
+     *  السجلات المتبقية من ملفات حُذفت أو نُقلت. */
+    private fun syncScan(silent: Boolean) {
         io.execute {
+            var inserted = 0
             try {
                 // إزالة التكرارات الموجودة مسبقاً (نفس العنوان والحجم)
-                val removed = store.removeDuplicates()
-                val found = collectLocalPdfFiles()
+                store.removeDuplicates()
+                val found = UnifiedFileDiscovery.scanSupportedFiles()
                 val existing = store.allPaths()
-                val officeExt = setOf("pdf","doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","txt")
                 val newBooks = mutableListOf<Book>()
-                var skipped = 0
                 for (f in found) {
-                    val ext = f.path.substringAfterLast('.', "").lowercase()
-                    // detect PDF by content if no extension
-                    val isPdfContent = if (ext !in officeExt) {
-                        try {
-                            val buf = ByteArray(5)
-                            java.io.File(f.path).inputStream().use { it.read(buf) }
-                            String(buf) == "%PDF-"
-                        } catch (e: Exception) { false }
-                    } else false
-                    val format = when {
-                        isPdfContent -> "pdf"
-                        ext in officeExt -> ext
-                        else -> continue  // skip unknown formats
-                    }
-                    if (f.path in existing) { skipped++; continue }
-                    val dot = f.name.lastIndexOf('.')
-                    val title = if (dot > 0) f.name.substring(0, dot) else f.name
-                    newBooks.add(Book(
-                        title = title, author = "", category = "",
-                        path = f.path, format = format,
-                        size = f.size, addedAt = System.currentTimeMillis()
-                    ))
+                    if (f.absolutePath in existing) continue
+                    newBooks.add(UnifiedFileDiscovery.toBook(f))
                 }
-                var inserted = 0
+                // حذف السجلات الخارجة عن نطاق المسح (الملف حُذف أو نُقل)
+                store.deleteMissingPaths(found.map { it.absolutePath }.toSet())
                 if (newBooks.isNotEmpty()) inserted = store.insertBooks(newBooks)
-                runOnUiThread {
-                    hideProgress()
-                    if (!silent) {
-                        Toast.makeText(
-                            this,
-                            "تم التحديث: أُضيف $inserted كتاب جديد (تخطي $skipped موجود مسبقاً، إزالة $removed تكرار من أصل ${found.size} ملف)",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    resetList()
-                    refreshCategories()
-                }
             } catch (e: Exception) {
-                runOnUiThread {
-                    hideProgress()
-                    if (!silent) {
-                        Toast.makeText(this, "فشل مسح الهاتف: ${e.message}", Toast.LENGTH_LONG).show()
+                if (!silent) {
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "فشل مسح الهاتف: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             }
-        }
-    }
-
-    /** يجمع ملفات PDF/DOC/DOCX من التخزين المشترك باستخدام File traversal (أكثر موثوقية من MediaStore). */
-    private fun collectLocalPdfFiles(): MutableList<PdfFileInfo> {
-        val out = mutableListOf<PdfFileInfo>()
-        val seenPaths = mutableSetOf<String>()
-        val seenTitleSize = mutableSetOf<String>()
-        val roots = listOf(
-            java.io.File("/sdcard/Download/كتبي"),
-            java.io.File("/sdcard/Download"),
-            java.io.File("/storage/emulated/0/Download/كتبي"),
-            java.io.File("/storage/emulated/0/Download"),
-        )
-        val allowedExt = setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-                              "odt", "ods", "odp", "rtf", "txt")
-        for (root in roots) {
-            if (!root.exists() || !root.isDirectory) continue
-            try {
-                root.walkTopDown().forEach { f ->
-                    if (!f.isFile) return@forEach
-                    val ext = f.extension.lowercase()
-                    // detect PDF by magic bytes even without .pdf extension
-                    val isPdfByContent = try {
-                        val buf = ByteArray(5)
-                        f.inputStream().use { it.read(buf) }
-                        String(buf) == "%PDF-"
-                    } catch (e: Exception) { false }
-                    val isOfficeExt = ext in allowedExt
-                    if (!isPdfByContent && !isOfficeExt) return@forEach
-                    // استخدام canonicalPath لتجنب التكرار (sdcard vs storage/emulated/0)
-                    val canon = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
-                    if (canon in seenPaths) return@forEach
-                    // dedup by title+size to catch exact duplicates at different paths
-                    val key = "${f.name.lowercase()}_${f.length()}"
-                    if (key in seenTitleSize) return@forEach
-                    seenPaths.add(canon)
-                    seenTitleSize.add(key)
-                    out.add(PdfFileInfo(f.name, canon, f.length()))
+            if (!silent) runOnUiThread {
+                hideProgress()
+                if (inserted > 0) {
+                    Toast.makeText(
+                        this,
+                        "تم التحديث: أُضيف $inserted كتاب جديد",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
-            } catch (e: Exception) {
-                // تجاهل أخطاء المسح (مثل Permission denied) وتابع
+                resetList()
+                refreshCategories()
             }
         }
-        return out
     }
-
-    private data class PdfFileInfo(val name: String, val path: String, val size: Long)
 
     // ================= إذن الوصول إلى جميع الملفات (Android 11+) =================
 

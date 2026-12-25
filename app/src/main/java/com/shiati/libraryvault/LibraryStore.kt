@@ -89,9 +89,13 @@ class LibraryStore(context: Context) :
     private fun where(query: String, category: String, args: MutableList<String>): String {
         val clauses = mutableListOf<String>()
         if (query.isNotBlank()) {
-            val esc = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            clauses.add("(title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\')")
-            args.add("%$esc%"); args.add("%$esc%")
+            // Search across file name (path), book name (title), folder (path),
+            // author and extension/type. Case-insensitive substring match,
+            // correct for Arabic and English.
+            val fields = listOf("title", "author", "path", "format")
+            val ors = fields.map { "(instr(lower(${it}), lower(?)) > 0)" }
+            clauses.add("(" + ors.joinToString(" OR ") + ")")
+            for (f in fields) args.add(query)
         }
         if (category.isNotBlank() && category != "الكل") {
             clauses.add("category = ?")
@@ -227,6 +231,21 @@ class LibraryStore(context: Context) :
             while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
         }
         return out
+    }
+
+    /** حذف السجلات المحلية (غير content://) التي لم تعد موجودة ضمن keepPaths
+     *  (الملف حُذف أو نُقل). صفوف content:// تُحتفظ دائماً. */
+    fun deleteMissingPaths(keepPaths: Set<String>): Int {
+        val db = writableDatabase
+        val ids = mutableListOf<Long>()
+        db.rawQuery("SELECT id, path FROM books WHERE path NOT LIKE 'content://%'", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val p = c.getString(1) ?: ""
+                if (p !in keepPaths) ids.add(id)
+            }
+        }
+        return deleteIds(ids)
     }
 
     /** إزالة الكتب المكررة (نفس العنوان والحجم) من المكتبة، الاحتفاظ بالأول. */
