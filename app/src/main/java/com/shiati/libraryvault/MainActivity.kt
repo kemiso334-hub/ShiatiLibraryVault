@@ -166,8 +166,8 @@ class MainActivity : AppCompatActivity() {
         b.textSize = 13f
         b.setTextColor(textColor)
         b.background = bg
-        b.setPadding(dp(6), dp(4), dp(6), dp(4))
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        b.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         lp.setMargins(dp(4), 0, dp(4), 0)
         b.layoutParams = lp
         return b
@@ -176,78 +176,16 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(8))
+            setPadding(dp(16), dp(8), dp(16), dp(4))
             setBackgroundColor(Color.parseColor("#F3F8F4"))
         }
-
-        root.addView(TextView(this).apply {
-            text = "مكتبة شيعتي"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#0B6B44"))
-            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
-        })
-
-        searchBox = EditText(this).apply {
-            hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
-            setSingleLine(true)
-            setBackground(plainBg())
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            lp.setMargins(0, dp(6), 0, 0)
-            layoutParams = lp
-        }
-        searchBox.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) {
-                mainHandler.removeCallbacks(searchRunnable)
-                mainHandler.postDelayed(searchRunnable, 300)
-            }
-        })
-        root.addView(searchBox)
-
-        // Sort row
-        val sortRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val sortLp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        sortLp.setMargins(0, dp(4), 0, 0)
-        sortRow.layoutParams = sortLp
-        sortRow.addView(TextView(this).apply {
-            text = "ترتيب:"
-            textSize = 14f
-        })
-        sortSpinner = Spinner(this)
-        val spinAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, sortLabels)
-        spinAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        sortSpinner.adapter = spinAdapter
-        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (sort != pos) { sort = pos; resetList() }
-            }
-            override fun onNothingSelected(p: AdapterView<*>?) {}
-        }
-        sortRow.addView(sortSpinner)
-        root.addView(sortRow)
-
-        // Category chips
-        val filterScroll = HorizontalScrollView(this)
-        filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        filterScroll.addView(filterRow)
-        root.addView(filterScroll)
 
         // Main action buttons: unified import / export + selection mode
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val actLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        actLp.setMargins(0, dp(4), 0, 0)
+        actLp.setMargins(0, dp(2), 0, 0)
         actions.layoutParams = actLp
 
         val btnImport = actionButton("⬇ استيراد", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
@@ -275,14 +213,76 @@ class MainActivity : AppCompatActivity() {
         actions.addView(btnSelectMode)
         root.addView(actions)
 
+        root.addView(TextView(this).apply {
+            text = "مكتبة شيعتي"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#0B6B44"))
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+        })
+
+        searchBox = EditText(this).apply {
+            hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
+            setSingleLine(true)
+            setBackground(plainBg())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.setMargins(0, dp(2), 0, 0)
+            layoutParams = lp
+        }
+        searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                mainHandler.removeCallbacks(searchRunnable)
+                mainHandler.postDelayed(searchRunnable, 300)
+            }
+        })
+        root.addView(searchBox)
+
+        // Sort row
+        val sortRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val sortLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        sortLp.setMargins(0, dp(2), 0, 0)
+        sortRow.layoutParams = sortLp
+        sortRow.addView(TextView(this).apply {
+            text = "ترتيب:"
+            textSize = 14f
+        })
+        sortSpinner = Spinner(this)
+        val spinAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, sortLabels)
+        spinAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        sortSpinner.adapter = spinAdapter
+        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (sort != pos) { sort = pos; resetList() }
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        sortRow.addView(sortSpinner)
+        root.addView(sortRow)
+
+        // Category chips
+        val filterScroll = HorizontalScrollView(this)
+        filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        filterScroll.addView(filterRow)
+        root.addView(filterScroll)
+
         btnReaderMode = Button(this).apply {
-            textSize = 13f
+            textSize = 11f
             background = plainBg()
             setPadding(dp(8), dp(4), dp(8), dp(4))
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(0, dp(4), 0, 0)
+            lp.setMargins(0, dp(2), 0, 0)
             layoutParams = lp
             setOnClickListener {
                 readerInternal = !readerInternal
@@ -308,7 +308,7 @@ class MainActivity : AppCompatActivity() {
         val selLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        selLp.setMargins(0, dp(6), 0, 0)
+        selLp.setMargins(0, dp(4), 0, 0)
         selectionRow.layoutParams = selLp
         val btnSelectAll = actionButton("تحديد الكل", plainBg(), Color.parseColor("#14231B"))
         btnSelectAll.setOnClickListener { selectAllMatching() }
@@ -328,7 +328,7 @@ class MainActivity : AppCompatActivity() {
         countText = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.parseColor("#64796B"))
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(0, dp(2), 0, dp(2))
         }
         root.addView(countText)
 
@@ -509,7 +509,7 @@ class MainActivity : AppCompatActivity() {
             // 3D card: elevation shadow + rounded corners + gradient background
             val card = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setPadding(dp(6), dp(6), dp(6), dp(6))
                 background = cardBg(is3d = true)
                 gravity = Gravity.CENTER_HORIZONTAL
             }
@@ -525,7 +525,7 @@ class MainActivity : AppCompatActivity() {
 
             // Cover area (PDF first page) with a subtle 3D tilt/shadow on the image
             val cover = FrameLayout(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120))
                 background = coverFrame()
                 elevation = 6f
                 addView(ImageView(this@MainActivity).apply {
@@ -590,12 +590,12 @@ class MainActivity : AppCompatActivity() {
             fun smallBtn(label: String): Button {
                 val b = Button(this@MainActivity)
                 b.text = label
-                b.textSize = 9f
+                b.textSize = 8f
                 b.background = plainBg()
                 b.setTextColor(Color.parseColor("#0B6B44"))
                 b.setPadding(dp(2), dp(2), dp(2), dp(2))
                 val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                blp.setMargins(0, 0, dp(2), 0)
+                blp.setMargins(dp(1), 0, dp(2), dp(1))
                 b.layoutParams = blp
                 return b
             }
