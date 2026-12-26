@@ -174,9 +174,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi(): View {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(4))
+        val root = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#F3F8F4"))
         }
 
@@ -212,7 +210,18 @@ class MainActivity : AppCompatActivity() {
         btnSelectMode.setOnClickListener { toggleSelectionMode() }
         actions.addView(btnSelectMode)
 
-        root.addView(TextView(this).apply {
+        // Toolbar overlay — semi-transparent, floats over the scrolling book grid
+        val toolbarOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(0))
+            setBackgroundColor(Color.parseColor("#CCF3F8F4"))  // ~80% opacity glass overlay
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        toolbarOverlay.addView(TextView(this).apply {
             text = "مكتبة شيعتي"
             textSize = 26f
             gravity = Gravity.CENTER
@@ -220,7 +229,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         })
 
-        root.addView(actions)
+        toolbarOverlay.addView(actions)
 
         searchBox = EditText(this).apply {
             hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
@@ -241,7 +250,7 @@ class MainActivity : AppCompatActivity() {
                 mainHandler.postDelayed(searchRunnable, 300)
             }
         })
-        root.addView(searchBox)
+        toolbarOverlay.addView(searchBox)
 
         // Sort + category + opening-mode controls in one row
         val controlRow = LinearLayout(this).apply {
@@ -297,7 +306,7 @@ class MainActivity : AppCompatActivity() {
         }
         controlRow.addView(btnReaderMode)
 
-        root.addView(controlRow)
+        toolbarOverlay.addView(controlRow)
         updateReaderModeUi()
 
         // Selection actions (only in selection mode)
@@ -323,14 +332,14 @@ class MainActivity : AppCompatActivity() {
         btnDeleteSelected = actionButton("حذف المحدد (0)", accentBg(Color.parseColor("#C62828")), Color.WHITE)
         btnDeleteSelected.setOnClickListener { confirmDeleteSelected() }
         selectionRow.addView(btnDeleteSelected)
-        root.addView(selectionRow)
+        toolbarOverlay.addView(selectionRow)
 
         countText = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.parseColor("#64796B"))
             setPadding(0, dp(2), 0, dp(2))
         }
-        root.addView(countText)
+        toolbarOverlay.addView(countText)
 
         adapter = BookAdapter()
         recycler = RecyclerView(this).apply {
@@ -339,11 +348,13 @@ class MainActivity : AppCompatActivity() {
             setHasFixedSize(true)
             itemAnimator = null
             setItemViewCacheSize(24)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
         root.addView(recycler)
+        root.addView(toolbarOverlay)
         return root
     }
 
