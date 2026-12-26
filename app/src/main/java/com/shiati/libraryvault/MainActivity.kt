@@ -849,6 +849,7 @@ class MainActivity : AppCompatActivity() {
             ).show()
             return
         }
+    }
 
     private fun tryView(uri: Uri, mime: String, pkg: String?): Boolean {
         val intent = Intent(Intent.ACTION_VIEW).apply {
