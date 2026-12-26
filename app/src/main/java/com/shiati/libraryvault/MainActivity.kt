@@ -211,7 +211,6 @@ class MainActivity : AppCompatActivity() {
         btnSelectMode = actionButton("تحديد وحذف", plainBg(), Color.parseColor("#14231B"))
         btnSelectMode.setOnClickListener { toggleSelectionMode() }
         actions.addView(btnSelectMode)
-        root.addView(actions)
 
         root.addView(TextView(this).apply {
             text = "مكتبة شيعتي"
@@ -220,6 +219,8 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#0B6B44"))
             setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         })
+
+        root.addView(actions)
 
         searchBox = EditText(this).apply {
             hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
