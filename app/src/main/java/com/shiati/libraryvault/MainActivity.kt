@@ -18,6 +18,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
@@ -64,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSelectMode: Button
     private lateinit var btnDeleteSelected: Button
     private lateinit var btnReaderMode: Button
+    private lateinit var transparencySlider: SeekBar
     private lateinit var adapter: BookAdapter
 
     // true = open books inside the library (built-in readers below),
@@ -112,6 +114,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Hide device top status bar — fullscreen mode
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         prefs = getSharedPreferences("shiati_prefs", Context.MODE_PRIVATE)
         readerInternal = prefs.getBoolean("reader_internal", true)
         store = LibraryStore(this)
@@ -168,7 +172,7 @@ class MainActivity : AppCompatActivity() {
         b.background = bg
         b.setPadding(dp(4), dp(4), dp(4), dp(4))
         val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        lp.setMargins(dp(4), 0, dp(4), 0)
+        lp.setMargins(dp(2), 0, dp(2), 0)
         b.layoutParams = lp
         return b
     }
@@ -183,7 +187,7 @@ class MainActivity : AppCompatActivity() {
         val actLp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        actLp.setMargins(0, dp(2), 0, 0)
+        actLp.setMargins(0, dp(1), 0, 0)
         actions.layoutParams = actLp
 
         val btnImport = actionButton("⬇ استيراد", accentBg(Color.parseColor("#0B6B44")), Color.WHITE)
@@ -221,15 +225,36 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        toolbarOverlay.addView(TextView(this).apply {
-            text = "مكتبة شيعتي"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#0B6B44"))
-            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
-        })
-
         toolbarOverlay.addView(actions)
+
+        // Transparency slider for toolbar overlay
+        val transparencyLabel = TextView(this).apply {
+            text = "شفافية الشريط العلوي"
+            textSize = 12f
+            setTextColor(Color.parseColor("#0B6B44"))
+            setPadding(0, dp(4), 0, dp(2))
+            gravity = Gravity.CENTER
+        }
+        toolbarOverlay.addView(transparencyLabel)
+
+        transparencySlider = SeekBar(this).apply {
+            max = 255
+            progress = 200  // ~78% opacity
+            setPadding(0, dp(2), 0, dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    val alpha = progress.coerceIn(100, 255)
+                    toolbarOverlay.setBackgroundColor(Color.argb(alpha, 243, 248, 244))
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        toolbarOverlay.addView(transparencySlider)
 
         searchBox = EditText(this).apply {
             hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
@@ -405,10 +430,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateReaderModeUi() {
         if (!::btnReaderMode.isInitialized) return
-        btnReaderMode.text = if (readerInternal)
-            "وضع الفتح: داخل المكتبة (اضغط للتبديل إلى الخارجي)"
-        else
-            "وضع الفتح: خارجي — شيعتي PDF وDOC (اضغط للتبديل إلى الداخلي)"
+        btnReaderMode.text = "وضع الفتح"
     }
 
     private fun toggleSelectionMode() {
