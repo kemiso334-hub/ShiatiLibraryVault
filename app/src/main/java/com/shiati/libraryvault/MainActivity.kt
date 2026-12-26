@@ -599,14 +599,11 @@ class MainActivity : AppCompatActivity() {
                 b.layoutParams = blp
                 return b
             }
-            val btnOpen = smallBtn("فتح")
-            btnOpen.background = accentBg(Color.parseColor("#0B6B44"))
-            btnOpen.setTextColor(Color.WHITE)
             val btnShare = smallBtn("تصدير")
             val btnDelete = smallBtn("حذف")
-            row.addView(btnOpen); row.addView(btnShare); row.addView(btnDelete)
+            row.addView(btnShare); row.addView(btnDelete)
             texts.addView(row)
-            return VH(card, checkBox, cover, title, folder, author, meta, btnOpen, btnShare, btnDelete)
+            return VH(card, checkBox, cover, title, folder, author, meta, btnShare, btnDelete)
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
@@ -645,7 +642,6 @@ class MainActivity : AppCompatActivity() {
                     openBook(b)
                 }
             }
-            h.btnOpen.setOnClickListener { openBook(b) }
             h.btnShare.setOnClickListener { shareSingleBook(b) }
             h.btnDelete.setOnClickListener { confirmDeleteOne(b) }
 
@@ -663,7 +659,6 @@ class MainActivity : AppCompatActivity() {
             val folder: TextView,
             val author: TextView,
             val meta: TextView,
-            val btnOpen: Button,
             val btnShare: Button,
             val btnDelete: Button
         ) : RecyclerView.ViewHolder(card)
@@ -837,35 +832,23 @@ class MainActivity : AppCompatActivity() {
         val mime = mimeForBook(b)
 
         // External mode (readerInternal == false) OR internal reader failed:
-        // Try ONLY the specific external packages (Shiati PDF / Shiati Doc).
-        // Do NOT fall back to system chooser to avoid accidentally opening
-        // the internal reader again via its manifest intent filters.
-        val externalPkg = when (fmt) {
-            "pdf" -> "com.karrar.shiatipdf"
-            "docx" -> "com.karrar.shiatidoc"
-            else -> null
+        // Open any compatible app via the system chooser — never hardcode a package.
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-
-        if (externalPkg != null) {
-            if (tryView(uri, mime, externalPkg)) return
-            // External app not installed — tell the user explicitly.
-            val appName = if (fmt == "pdf") "شيعتي PDF" else "مستند شيعتي"
+        try {
+            startActivity(Intent.createChooser(intent, "افتح باستخدام"))
+            return
+        } catch (e: ActivityNotFoundException) {
             Toast.makeText(
                 this,
-                "التطبيق \"$appName\" غير مثبت. ثبّته من المتجر أو فعّل \"وضع الفتح: داخل المكتبة\" من الزر أعلاه.",
+                "لا يوجد تطبيق لفتح هذا النوع من الملفات",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
-
-        // For other formats (doc, xls, ppt, odt, rtf, txt...): try any external handler.
-        if (tryView(uri, mime, null)) return
-        Toast.makeText(
-            this,
-            "لا يوجد تطبيق لفتح هذا النوع من الملفات (ثبّت مستندات Honor أو تطبيق آخر يدعم هذا التنسيق)",
-            Toast.LENGTH_LONG
-        ).show()
-    }
 
     private fun tryView(uri: Uri, mime: String, pkg: String?): Boolean {
         val intent = Intent(Intent.ACTION_VIEW).apply {
