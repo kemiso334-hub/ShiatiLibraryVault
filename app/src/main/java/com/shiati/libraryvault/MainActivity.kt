@@ -243,17 +243,18 @@ class MainActivity : AppCompatActivity() {
         })
         root.addView(searchBox)
 
-        // Sort row
-        val sortRow = LinearLayout(this).apply {
+        // Sort + category + opening-mode controls in one row
+        val controlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val sortLp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        val controlLp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAPT_CONTENT
         )
-        sortLp.setMargins(0, dp(2), 0, 0)
-        sortRow.layoutParams = sortLp
-        sortRow.addView(TextView(this).apply {
+        controlLp.setMargins(0, dp(2), 0, 0)
+        controlRow.layoutParams = controlLp
+
+        controlRow.addView(TextView(this).apply {
             text = "ترتيب:"
             textSize = 14f
         })
@@ -267,28 +268,24 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
-        sortRow.addView(sortSpinner)
-        root.addView(sortRow)
+        controlRow.addView(sortSpinner)
 
-        // Category chips
-        val filterScroll = HorizontalScrollView(this)
         filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        filterScroll.addView(filterRow)
-        root.addView(filterScroll)
+        controlRow.addView(filterRow)
 
         btnReaderMode = Button(this).apply {
-            textSize = 11f
+            textSize = 10f
             background = plainBg()
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
             val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
             lp.setMargins(0, dp(2), 0, 0)
             layoutParams = lp
             setOnClickListener {
                 readerInternal = !readerInternal
                 // commit() (synchronous) so the chosen mode survives even
-                // if the app is killed right after toggling.
+                // if the app is killed just after toggling.
                 prefs.edit().putBoolean("reader_internal", readerInternal).commit()
                 updateReaderModeUi()
                 Toast.makeText(
@@ -298,7 +295,9 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
         }
-        root.addView(btnReaderMode)
+        controlRow.addView(btnReaderMode)
+
+        root.addView(controlRow)
         updateReaderModeUi()
 
         // Selection actions (only in selection mode)
@@ -359,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setTextColor(if (selected) Color.WHITE else Color.parseColor("#14231B"))
                 background = if (selected) accentBg(Color.parseColor("#0B6B44"), 16) else plainBg()
-                setPadding(dp(14), dp(6), dp(14), dp(6))
+                setPadding(dp(10), dp(6), dp(10), dp(6))
                 val lp = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 )
@@ -396,9 +395,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateReaderModeUi() {
         if (!::btnReaderMode.isInitialized) return
         btnReaderMode.text = if (readerInternal)
-            "وضع الفتح: داخل المكتبة (اضغط للتبديل إلى الخارجي)"
+            "وضع الفتح: داخل المكتبة"
         else
-            "وضع الفتح: خارجي — شيعتي PDF وDOC (اضغط للتبديل إلى الداخلي)"
+            "وضع الفتح: خارجي"
     }
 
     private fun toggleSelectionMode() {
