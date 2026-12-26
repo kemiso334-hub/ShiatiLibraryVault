@@ -178,7 +178,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi(): View {
-        val root = FrameLayout(this).apply {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#F3F8F4"))
         }
 
@@ -373,13 +374,14 @@ class MainActivity : AppCompatActivity() {
             setHasFixedSize(true)
             itemAnimator = null
             setItemViewCacheSize(24)
-            layoutParams = ViewGroup.LayoutParams(
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                0,
+                1f
             )
         }
-        root.addView(recycler)
         root.addView(toolbarOverlay)
+        root.addView(recycler)
         return root
     }
 
