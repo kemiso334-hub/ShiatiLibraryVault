@@ -65,7 +65,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSelectMode: Button
     private lateinit var btnDeleteSelected: Button
     private lateinit var btnReaderMode: Button
-    private lateinit var transparencySlider: SeekBar
     private lateinit var adapter: BookAdapter
 
     // true = open books inside the library (built-in readers below),
@@ -227,35 +226,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         toolbarOverlay.addView(actions)
-
-        // Transparency slider for toolbar overlay
-        val transparencyLabel = TextView(this).apply {
-            text = "شفافية الشريط العلوي"
-            textSize = 12f
-            setTextColor(Color.parseColor("#0B6B44"))
-            setPadding(0, dp(4), 0, dp(2))
-            gravity = Gravity.CENTER
-        }
-        toolbarOverlay.addView(transparencyLabel)
-
-        transparencySlider = SeekBar(this).apply {
-            max = 255
-            progress = 200  // ~78% opacity
-            setPadding(0, dp(2), 0, dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    val alpha = progress.coerceIn(100, 255)
-                    toolbarOverlay.setBackgroundColor(Color.argb(alpha, 243, 248, 244))
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-            })
-        }
-        toolbarOverlay.addView(transparencySlider)
 
         searchBox = EditText(this).apply {
             hint = "بحث: اسم الملف أو الكتاب أو المجلد أو المؤلف"
