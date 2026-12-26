@@ -249,7 +249,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val controlLp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAPT_CONTENT
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
         controlLp.setMargins(0, dp(2), 0, 0)
         controlRow.layoutParams = controlLp
@@ -358,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setTextColor(if (selected) Color.WHITE else Color.parseColor("#14231B"))
                 background = if (selected) accentBg(Color.parseColor("#0B6B44"), 16) else plainBg()
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setPadding(dp(14), dp(6), dp(14), dp(6))
                 val lp = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 )
@@ -395,9 +395,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateReaderModeUi() {
         if (!::btnReaderMode.isInitialized) return
         btnReaderMode.text = if (readerInternal)
-            "وضع الفتح: داخل المكتبة"
+            "وضع الفتح: داخل المكتبة (اضغط للتبديل إلى الخارجي)"
         else
-            "وضع الفتح: خارجي"
+            "وضع الفتح: خارجي — شيعتي PDF وDOC (اضغط للتبديل إلى الداخلي)"
     }
 
     private fun toggleSelectionMode() {
