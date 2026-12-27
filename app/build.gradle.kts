@@ -11,8 +11,8 @@ android {
         applicationId = "com.shiati.libraryvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "7.8"
+        versionCode = 16
+        versionName = "7.9"
     }
     signingConfigs {
         create("release") {
