@@ -3,6 +3,7 @@ name: Build ShiatiLibraryVault
 on:
   push:
     branches: [ main, libraryvault-dev ]
+    tags: [ 'v*' ]
   workflow_dispatch:
 
 jobs:
@@ -53,6 +54,12 @@ jobs:
         env:
           ANDROID_HOME: /opt/android-sdk
         run: ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tail -80
+
+      - name: Build Release APK + AAB
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ANDROID_HOME: /opt/android-sdk
+        run: ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace 2>&1 | tail -80
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
