@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -22,7 +23,7 @@ object ThumbProvider {
 
     private val officeCache = ConcurrentHashMap<String, Bitmap>()
 
-    private val textCache = ConcurrentHashMap<String, Bitmap>()
+    private val textCache = android.util.LruCache<String, Bitmap>(40)
 
     fun officeThumb(ext: String): Bitmap {
         officeCache[ext]?.let { return it }
@@ -51,29 +52,29 @@ object ThumbProvider {
         return bmp
     }
 
-    fun textThumb(file: File): Bitmap? {
-        val key = file.absolutePath
-        textCache[key]?.let { return it }
-        val bmp = buildTextThumb(file) ?: return null
-        textCache[key] = bmp
+    fun textThumb(file: File): Bitmap? = textThumb(file.absolutePath) { file.inputStream() }
+
+    fun textThumb(key: String, open: () -> InputStream?): Bitmap? {
+        textCache.get(key)?.let { return it }
+        val bmp = buildTextThumb(open) ?: return null
+        textCache.put(key, bmp)
         return bmp
     }
 
-    private fun buildTextThumb(file: File): Bitmap? {
+    private fun buildTextThumb(open: () -> InputStream?): Bitmap? {
         return try {
-            val maxChars = 2048
-            val sb = StringBuilder()
-            file.inputStream().use { ins ->
-                val buf = ByteArray(1024)
-                var n = 0
-                while (n < maxChars) {
-                    val r = ins.read(buf)
+            val chars = CharArray(2048)
+            var n = 0
+            val stream = open() ?: return null
+            stream.bufferedReader().use { reader ->
+                while (n < chars.size) {
+                    val r = reader.read(chars, n, chars.size - n)
                     if (r < 0) break
-                    sb.append(buf, 0, r)
                     n += r
                 }
             }
-            val lines = sb.toString().split("\n").filter { it.isNotBlank() }.take(12)
+            val sb = String(chars, 0, n)
+            val lines = sb.split("\n").filter { it.isNotBlank() }.take(12)
             if (lines.isEmpty()) return null
             val width = 360
             val lineHeight = 26

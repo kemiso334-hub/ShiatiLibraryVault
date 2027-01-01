@@ -3,111 +3,78 @@ package com.shiati.libraryvault
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.Executors
+import java.security.MessageDigest
 
 /**
- * Renders the first page of a PDF to a cover thumbnail.
- *
- * Uses PdfRenderer (same engine the internal reader uses). Thumbnails are
- * cached in memory (LRU) and on disk (app cache) so the library stays fast
- * when scrolling. Corrupt/unsupported PDFs fall back to a neutral placeholder.
+ * Renders the first page of a PDF (local path, file:// or content://) to a
+ * cover thumbnail, cached in memory (bounded by bytes) and on disk.
  */
 object PdfCover {
-    private const val THUMB_WIDTH = 360
-    private const val THUMB_HEIGHT = 500
+    private const val MAX_WIDTH = 360
+    private const val MAX_HEIGHT = 500
 
-    @Volatile private var appContext: Context? = null
-
-    private val cache = LruCache<String, Bitmap>(128)
-    private val diskExecutor = Executors.newSingleThreadExecutor()
-
-    /** Initializes the object with the app context (call once from Application/Main). */
-    fun init(context: Context) {
-        appContext = context.applicationContext
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
 
-    /** Returns the cover bitmap for the PDF at [path], or null if not a PDF / render fails. */
+    fun init(context: Context) {
+        // الكاش القديم كان يخلط أغلفة الكتب العربية
+        val old = File(context.applicationContext.cacheDir, "thumbs")
+        Thread { old.deleteRecursively() }.start()
+    }
+
+    /** Call from a background thread. Null if the file cannot be rendered. */
     fun cover(path: String, context: Context): Bitmap? {
         if (path.isEmpty()) return null
-        // Check if it's a PDF by extension or content
-        val isPdf = path.endsWith(".pdf", ignoreCase = true) || try {
-            val buf = ByteArray(5)
-            java.io.File(path).inputStream().use { it.read(buf) }
-            String(buf) == "%PDF-"
-        } catch (e: Exception) { false }
-        if (!isPdf) return null
-        val key = path
-        cache.get(key)?.let { return it }
-
-        val cached = readCached(key)
-        if (cached != null) {
-            cache.put(key, cached)
-            return cached
-        }
-
-        val bitmap = renderFirstPage(path) ?: return null
-        cache.put(key, bitmap)
-        // Write to disk asynchronously (best-effort; failures ignored).
-        diskExecutor.execute {
-            try {
-                writeCached(key, bitmap)
-            } catch (_: Exception) { /* ignore */ }
-        }
-        return bitmap
-    }
-
-    private fun renderFirstPage(path: String): Bitmap? {
-        val file = File(path)
-        if (!file.exists() || file.length() == 0L) return null
         return try {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    if (renderer.pageCount <= 0) return null
-                    renderer.openPage(0).use { page ->
-                        // Measure aspect, then render at a sensible size
-                        val w = THUMB_WIDTH
-                        val h = THUMB_HEIGHT
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(bmp)
-                        canvas.drawColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bmp
+            val uri = if (path.startsWith("content://") || path.startsWith("file://")) Uri.parse(path)
+                      else Uri.fromFile(File(path))
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            pfd.use {
+                val modified = if (uri.scheme == "file") File(uri.path.orEmpty()).lastModified() else 0L
+                val key = sha256("$path|${it.statSize}|$modified")
+                cache.get(key)?.let { hit -> return hit }
+
+                val file = File(File(context.cacheDir, "thumbs2").apply { mkdirs() }, "$key.jpg")
+                val bitmap = (if (file.exists()) BitmapFactory.decodeFile(file.path) else null)
+                    ?: render(PdfRenderer(it))?.also { bmp ->
+                        FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 80, out) }
                     }
-                }
+                if (bitmap != null) cache.put(key, bitmap)
+                bitmap
             }
         } catch (e: Exception) {
             null
         }
     }
 
-    private fun thumbPath(key: String): File {
-        val safe = key.replace(Regex("[^A-Za-z0-9]"), "_")
-        val dir = File(appContext?.cacheDir ?: File("/data/user/0/com.shiati.libraryvault/files/thumbs"), "thumbs")
-        dir.mkdirs()
-        return File(dir, safe.take(80) + ".jpg")
-    }
-
-    private fun readCached(key: String): Bitmap? {
-        return try {
-            val f = thumbPath(key)
-            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
-        } catch (_: Exception) { null }
-    }
-
-    private fun writeCached(key: String, bmp: Bitmap) {
-        try {
-            val f = thumbPath(key)
-            FileOutputStream(f).use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+    private fun render(renderer: PdfRenderer): Bitmap? {
+        renderer.use { r ->
+            if (r.pageCount <= 0) return null
+            r.openPage(0).use { page ->
+                // الحفاظ على أبعاد الصفحة
+                val scale = minOf(MAX_WIDTH.toFloat() / page.width, MAX_HEIGHT.toFloat() / page.height)
+                val bmp = Bitmap.createBitmap(
+                    (page.width * scale).toInt().coerceAtLeast(1),
+                    (page.height * scale).toInt().coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888
+                )
+                bmp.eraseColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                return bmp
             }
-        } catch (_: Exception) { /* ignore */ }
+        }
     }
+
+    private fun sha256(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
+            .joinToString("") { "%02x".format(it) }
 }

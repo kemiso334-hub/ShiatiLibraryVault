@@ -84,13 +84,13 @@ object UnifiedFileDiscovery {
      *  without extension, format is the extension. */
     fun toBook(f: File): Book {
         val ext = extensionOf(f.name)
-        val title = f.name.substringBeforeLast('.', "")
+        val title = f.name.substringBeforeLast('.')
         return Book(
             title = title,
             author = "",
             category = "",
             path = f.absolutePath,
-            format = ext,
+            format = ext.ifEmpty { "pdf" }, // بلا امتداد = PDF حسب الترويسة
             size = f.length(),
             addedAt = System.currentTimeMillis()
         )

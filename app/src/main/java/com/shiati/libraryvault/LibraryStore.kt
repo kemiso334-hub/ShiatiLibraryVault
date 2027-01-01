@@ -242,26 +242,29 @@ class LibraryStore(context: Context) :
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val p = c.getString(1) ?: ""
-                if (p !in keepPaths) ids.add(id)
+                if (p !in keepPaths) {
+                    // لا يُحذف السجل إلا إذا اختفى الملف فعلاً (كتب filesDir خارج نطاق المسح)
+                    val local = if (p.startsWith("file://")) android.net.Uri.parse(p).path.orEmpty() else p
+                    if (!File(local).exists()) ids.add(id)
+                }
             }
         }
         return deleteIds(ids)
     }
 
-    /** إزالة الكتب المكررة (نفس العنوان والحجم) من المكتبة، الاحتفاظ بالأول. */
-    fun removeDuplicates(): Int {
-        val db = writableDatabase
-        var removed = 0
-        db.beginTransaction()
-        try {
-            // إزالة الكتب التي لها نفس (title, size) مع id أكبر
-            val sql = "DELETE FROM books WHERE id NOT IN (SELECT MIN(id) FROM books GROUP BY title, size)"
-            removed = db.delete("books", "id NOT IN (SELECT MIN(id) FROM books GROUP BY title, size)", null)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        return removed
+    /** معرّفات السجلات المكررة فعلاً (الحجم والبصمة متطابقان)، مع إبقاء الأقدم. */
+    fun findDuplicates(hashOf: (Book) -> String?): List<Long> {
+        val candidates = mutableListOf<Book>()
+        writableDatabase.rawQuery(
+            "SELECT $columns FROM books WHERE size IN " +
+                "(SELECT size FROM books WHERE size > 0 GROUP BY size HAVING COUNT(*) > 1) ORDER BY id",
+            null
+        ).use { c -> while (c.moveToNext()) candidates.add(row(c)) }
+        val seen = HashSet<String>()
+        return candidates.filter { b ->
+            val hash = hashOf(b)
+            hash != null && !seen.add("${b.size}:$hash")
+        }.map { it.id }
     }
 
     // ---------- Scoped streaming (export) ----------

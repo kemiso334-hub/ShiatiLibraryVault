@@ -6,8 +6,12 @@ import java.io.File
 object TafsirStore {
     private fun db(context: Context): android.database.sqlite.SQLiteDatabase? {
         val f = TafsirDownloader.dbFile(context)
-        if (!f.exists()) return null
-        return android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+        if (!TafsirDownloader.isDownloaded(context)) return null
+        return try {
+            android.database.sqlite.SQLiteDatabase.openDatabase(f.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     data class TafsirEntry(val name: String, val text: String)

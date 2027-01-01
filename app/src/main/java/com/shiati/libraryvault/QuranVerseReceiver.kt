@@ -15,23 +15,30 @@ class QuranVerseReceiver : BroadcastReceiver() {
         val prefs = context.getSharedPreferences("quran_prefs", Context.MODE_PRIVATE)
         val dbFile = java.io.File(context.filesDir, "quran.db")
         if (!dbFile.exists()) return
-        val total = prefs.getInt("verse_total", 6236)
-        var idx = prefs.getInt("verse_index", 0)
-        val db = android.database.sqlite.SQLiteDatabase.openDatabase(dbFile.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY)
-        val cursor = db.rawQuery("SELECT surah_id, ayah_number, text FROM ayahs ORDER BY surah_id, ayah_number LIMIT 1 OFFSET ?", arrayOf(idx.toString()))
+        val total = prefs.getInt("verse_total", 6236).coerceAtLeast(1)
+        val idx = prefs.getInt("verse_index", 0)
         var title = "آية اليوم"
         var body = ""
-        if (cursor.moveToFirst()) {
-            val sid = cursor.getInt(0); val an = cursor.getInt(1); val text = cursor.getString(2)
-            val nameCursor = db.rawQuery("SELECT name FROM surahs WHERE id=?", arrayOf(sid.toString()))
-            val name = if (nameCursor.moveToFirst()) nameCursor.getString(0) else ""
-            nameCursor.close()
-            title = "$name — آية $an"
-            body = text
+        try {
+            android.database.sqlite.SQLiteDatabase.openDatabase(dbFile.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT surah_id, ayah_number, text FROM ayahs ORDER BY surah_id, ayah_number LIMIT 1 OFFSET ?", arrayOf(idx.toString())).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val sid = cursor.getInt(0)
+                        val an = cursor.getInt(1)
+                        body = cursor.getString(2).orEmpty()
+                        val name = db.rawQuery("SELECT name FROM surahs WHERE id=?", arrayOf(sid.toString())).use { n ->
+                            if (n.moveToFirst()) n.getString(0).orEmpty() else ""
+                        }
+                        title = "$name — آية $an"
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("QuranVerse", "تعذرت قراءة الآية", e)
+            return
         }
-        cursor.close(); db.close()
-        idx = (idx + 1) % total
-        prefs.edit().putInt("verse_index", idx).apply()
+        if (body.isEmpty()) return
+        prefs.edit().putInt("verse_index", (idx + 1) % total).apply()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

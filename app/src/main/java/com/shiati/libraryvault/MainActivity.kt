@@ -85,7 +85,10 @@ class MainActivity : AppCompatActivity() {
 
     // Entries prepared for .fvault export (set before picking the output location)
     private var pendingVaultEntries: java.util.ArrayList<VaultEntry>? = null
-    private var pendingOriginalBooks: List<Book>? = null
+    // المعرّفات تُحفظ في onSaveInstanceState كي لا يضيع التصدير عند تدوير الشاشة
+    private var pendingExportIds: LongArray? = null
+    private var pendingOriginalIds: LongArray? = null
+    private val coverPool = Executors.newFixedThreadPool(2)
 
     private val searchRunnable = Runnable {
         query = searchBox.text.toString().trim()
@@ -119,11 +122,17 @@ class MainActivity : AppCompatActivity() {
         readerInternal = prefs.getBoolean("reader_internal", true)
         store = LibraryStore(this)
         PdfCover.init(applicationContext)
+        savedInstanceState?.let { st ->
+            pendingExportIds = st.getLongArray("export_ids")
+            pendingOriginalIds = st.getLongArray("original_ids")
+            if (st.containsKey("relink_id")) pendingRelinkId = st.getLong("relink_id")
+        }
         setContentView(buildUi())
         io.execute {
             store.migrateLegacyPrefsIfNeeded(prefs)
+            recoverRestoredBooks()
             val cats = store.categories()
-            runOnUiThread {
+            ui {
                 buildCategoryChips(cats)
                 resetList()
             }
@@ -137,11 +146,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingExportIds?.let { outState.putLongArray("export_ids", it) }
+        pendingOriginalIds?.let { outState.putLongArray("original_ids", it) }
+        pendingRelinkId?.let { outState.putLong("relink_id", it) }
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(searchRunnable)
+        coverPool.shutdownNow()
         hideProgress()
-        io.shutdownNow()
-        try { store.close() } catch (ignored: Exception) {}
+        // العمليات الجارية (تصدير/استعادة) تكتمل، ثم تُغلق القاعدة
+        io.execute { try { store.close() } catch (ignored: Exception) {} }
+        io.shutdown()
         super.onDestroy()
+    }
+
+    /** مثل runOnUiThread لكنه يتجاهل التحديثات بعد تدمير الشاشة. */
+    private fun ui(action: () -> Unit) {
+        runOnUiThread { if (!isDestroyed) action() }
+    }
+
+    /** استرجاع لمرة واحدة للكتب المستعادة التي حذف المسحُ القديم سجلاتها. */
+    private fun recoverRestoredBooks() {
+        if (prefs.getBoolean("recovered_restored", false)) return
+        val known = store.allPaths()
+        val lost = File(filesDir, "Books").walkTopDown()
+            .filter { it.isFile && it.length() > 0 && it.absolutePath !in known &&
+                extensionOf(it.name).lowercase() in UnifiedFileDiscovery.supportedExts }
+            .map { UnifiedFileDiscovery.toBook(it) }
+            .toList()
+        store.insertBooks(lost)
+        prefs.edit().putBoolean("recovered_restored", true).apply()
     }
 
     // ---------------- UI ----------------
@@ -328,6 +365,9 @@ class MainActivity : AppCompatActivity() {
         btnDeleteSelected = actionButton("حذف المحدد (0)", accentBg(Color.parseColor("#C62828")), Color.WHITE)
         btnDeleteSelected.setOnClickListener { confirmDeleteSelected() }
         selectionRow.addView(btnDeleteSelected)
+        val btnDuplicates = actionButton("حذف المكرر", plainBg(), Color.parseColor("#14231B"))
+        btnDuplicates.setOnClickListener { findAndConfirmDuplicates() }
+        selectionRow.addView(btnDuplicates)
         toolbarOverlay.addView(selectionRow)
 
         countText = TextView(this).apply {
@@ -385,7 +425,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshCategories() {
         io.execute {
             val cats = store.categories()
-            runOnUiThread { buildCategoryChips(cats) }
+            ui { buildCategoryChips(cats) }
         }
     }
 
@@ -418,7 +458,7 @@ class MainActivity : AppCompatActivity() {
         val q = query; val cat = category; val s = sort
         io.execute {
             val ids = store.idsMatching(q, cat, s)
-            runOnUiThread {
+            ui {
                 selectedIds.clear()
                 selectedIds.addAll(ids)
                 adapter.notifyDataSetChanged()
@@ -436,7 +476,7 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             val total = store.count(q, cat)
             val first = store.page(q, cat, s, 0, PAGE_SIZE)
-            runOnUiThread {
+            ui {
                 if (gen == adapter.generation) {
                     currentTotal = total
                     adapter.setFirstPage(first, total)
@@ -450,7 +490,7 @@ class MainActivity : AppCompatActivity() {
         val offset = adapter.items.size
         io.execute {
             val next = store.page(q, cat, s, offset, PAGE_SIZE)
-            runOnUiThread {
+            ui {
                 if (gen == adapter.generation) adapter.appendPage(next)
                 else adapter.loading = false
             }
@@ -757,32 +797,20 @@ class MainActivity : AppCompatActivity() {
         else -> File(b.path)
     }
 
-    /** Loads a cover thumbnail for any supported format (PDF first page,
-     *  office placeholder, text preview for TXT/MD/RTF/CSV/HTML). */
+    /** Loads a cover thumbnail off the UI thread (local and content:// books). */
     private fun loadCover(b: Book, iv: android.widget.ImageView) {
         iv.tag = b.id
         iv.setImageDrawable(null)
-        val f = localFileOf(b)
-        if (f == null || !f.exists()) {
-            iv.setImageResource(android.R.drawable.ic_menu_gallery)
-            return
-        }
-        val fmt = b.format.lowercase()
-        if (fmt == "pdf") {
-            Thread {
-                val bmp = PdfCover.cover(b.path, this@MainActivity)
-                mainHandler.post {
-                    // Only set if this view still represents the same book
-                    if (iv.tag == b.id) {
-                        if (bmp != null) iv.setImageBitmap(bmp)
-                        else iv.setImageResource(android.R.drawable.ic_menu_gallery)
-                    }
+        coverPool.execute {
+            if (iv.tag != b.id) return@execute // أُعيد استخدام الصف أثناء الانتظار
+            val bmp = try {
+                when (val fmt = b.format.lowercase()) {
+                    "pdf" -> PdfCover.cover(b.path, applicationContext)
+                    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp" -> ThumbProvider.officeThumb(fmt)
+                    else -> ThumbProvider.textThumb(b.path) { openBookStream(b) }
                 }
-            }.start()
-        } else {
-            val bmp = when (fmt) {
-                "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp" -> ThumbProvider.officeThumb(fmt)
-                else -> ThumbProvider.textThumb(f)
+            } catch (e: Exception) {
+                null
             }
             mainHandler.post {
                 if (iv.tag == b.id) {
@@ -916,7 +944,7 @@ class MainActivity : AppCompatActivity() {
                 io.execute {
                     val id = b.id
                     store.deleteIds(listOf(id))
-                    runOnUiThread {
+                    ui {
                         selectedIds.remove(id)
                         adapter.removeById(id)
                         updateSelectionUi()
@@ -940,7 +968,7 @@ class MainActivity : AppCompatActivity() {
                 showProgress("جارٍ الحذف...")
                 io.execute {
                     val n = store.deleteIds(ids)
-                    runOnUiThread {
+                    ui {
                         hideProgress()
                         selectedIds.removeAll(ids.toSet())
                         Toast.makeText(this, "تم حذف $n كتاب", Toast.LENGTH_SHORT).show()
@@ -953,6 +981,37 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun findAndConfirmDuplicates() {
+        showProgress("جارٍ فحص الملفات المكررة...")
+        io.execute {
+            val ids = store.findDuplicates { b ->
+                computeBookSha256(b)?.first?.joinToString("") { "%02x".format(it) }
+            }
+            ui {
+                hideProgress()
+                if (ids.isEmpty()) {
+                    Toast.makeText(this, "لا توجد ملفات مكررة", Toast.LENGTH_SHORT).show()
+                } else {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("حذف المكرر")
+                        .setMessage("وُجد ${ids.size} سجل مطابق تماماً. حذفها من المكتبة؟ (الملفات لن تُحذف)")
+                        .setPositiveButton("نعم") { _, _ ->
+                            io.execute {
+                                store.deleteIds(ids)
+                                ui {
+                                    selectedIds.removeAll(ids.toSet())
+                                    resetList()
+                                    refreshCategories()
+                                }
+                            }
+                        }
+                        .setNegativeButton("لا", null)
+                        .show()
+                }
+            }
+        }
+    }
+
     // ---------------- Unified export (FolderVault .fvault) ----------------
 
     private fun showExportDialog() {
@@ -960,7 +1019,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "لا توجد كتب للتصدير", Toast.LENGTH_SHORT).show()
             return
         }
-        val types = arrayOf("ملف نسخة احتياطية (.fvault)", "الملفات الأصلية (PDF / DOC / DOCX)")
+        val types = arrayOf("ملف نسخة احتياطية (.fvault)", "الملفات الأصلية")
         android.app.AlertDialog.Builder(this)
             .setTitle("تصدير — اختر الصيغة")
             .setItems(types) { _, which -> showExportScopeDialog(which) }
@@ -1018,56 +1077,77 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun idsForScope(scope: Scope, q: String, cat: String, srt: Int): List<Long> = when (scope) {
+        is Scope.All -> store.idsMatching(q, cat, srt)
+        is Scope.FirstN -> store.idsMatching(q, cat, srt).take(scope.count)
+        is Scope.Selected -> scope.ids
+    }
+
+    private fun booksByIds(ids: List<Long>): List<Book> =
+        ids.chunked(500).flatMap { store.pageScope(Scope.Selected(it), "", "", 0, 0, 500) }
+
+    /** يُستدعى من خيط io. يضيف ملف بيانات (العنوان/المؤلف/القسم) إلى النسخة. */
+    private fun buildVaultEntries(ids: List<Long>): java.util.ArrayList<VaultEntry> {
+        val entries = ArrayList<VaultEntry>()
+        val usedNames = HashSet<String>()
+        val meta = org.json.JSONObject()
+        for (b in booksByIds(ids)) {
+            if (b.format.lowercase() !in UnifiedFileDiscovery.supportedExts) continue
+            val shaSize = computeBookSha256(b) ?: continue
+            val srcUri = bookSourceUri(b) ?: continue
+            val name = reserveName(uniqueVaultEntryName(b), usedNames)
+            entries.add(VaultEntry(false, name, shaSize.second, shaSize.first, b.addedAt, srcUri))
+            meta.put(name, org.json.JSONObject()
+                .put("title", b.title).put("author", b.author)
+                .put("category", b.category).put("addedAt", b.addedAt))
+            if (entries.size % 25 == 0) {
+                val n = entries.size
+                ui { updateCountProgress(n, ids.size, "جارٍ تجهيز الملفات للنسخة الاحتياطية... $n ملف") }
+            }
+        }
+        if (entries.isNotEmpty()) {
+            val bytes = meta.toString().toByteArray(Charsets.UTF_8)
+            val file = File(cacheDir, META_NAME)
+            file.writeBytes(bytes)
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            entries.add(VaultEntry(false, META_NAME, bytes.size.toLong(), sha,
+                System.currentTimeMillis(), Uri.fromFile(file)))
+        }
+        return entries
+    }
+
+    private fun reserveName(wanted: String, used: MutableSet<String>): String {
+        if (used.add(wanted)) return wanted
+        val dot = wanted.lastIndexOf('.')
+        val stem = if (dot >= 0) wanted.substring(0, dot) else wanted
+        val suffix = if (dot >= 0) wanted.substring(dot) else ""
+        var i = 2
+        var name: String
+        do { name = "${stem}_$i$suffix"; i++ } while (!used.add(name))
+        return name
+    }
+
     private fun doExport(type: Int, scope: Scope) {
         if (type == 1) { doExportOriginals(scope); return }
         showProgressBar("جارٍ تجهيز الملفات للنسخ الاحتياطي...")
         val q = query; val cat = category; val s = sort
-        val expected = expectedCount(scope)
         io.execute {
             try {
-                val entries = ArrayList<VaultEntry>()
-                val usedVaultNames = HashSet<String>()
-                var offset = 0
-                while (true) {
-                    val chunk = store.pageScope(scope, q, cat, s, offset, 500)
-                    if (chunk.isEmpty()) break
-                    for (b in chunk) {
-                        val ext = b.format.lowercase()
-                        if (ext != "pdf" && ext != "doc" && ext != "docx") continue
-                        val shaSize = computeBookSha256(b) ?: continue
-                        val srcUri = bookSourceUri(b)
-                        var name = uniqueVaultEntryName(b)
-                        if (!usedVaultNames.add(name)) {
-                            var i = 2
-                            val dot = name.lastIndexOf('.')
-                            val stem = if (dot >= 0) name.substring(0, dot) else name
-                            val suffix = if (dot >= 0) name.substring(dot) else ""
-                            do { name = "${stem}_$i$suffix"; i++ } while (!usedVaultNames.add(name))
-                        }
-                        entries.add(VaultEntry(false, name, shaSize.second, shaSize.first, b.addedAt, srcUri))
-                    }
-                    offset += chunk.size
-                    val prepared = entries.size
-                    runOnUiThread {
-                        updateCountProgress(prepared, expected, "جارٍ تجهيز الملفات للنسخة الاحتياطية... $prepared ملف")
-                    }
-                    if (chunk.size < 500) break
-                }
-                if (entries.isEmpty()) {
-                    runOnUiThread {
-                        hideProgress()
-                        Toast.makeText(this, "لا توجد ملفات مدعومة (PDF/DOC/DOCX) في هذا النطاق", Toast.LENGTH_LONG).show()
-                    }
-                    return@execute
-                }
-                runOnUiThread {
+                val ids = idsForScope(scope, q, cat, s)
+                val entries = buildVaultEntries(ids)
+                ui {
                     hideProgress()
-                    pendingVaultEntries = entries
-                    Toast.makeText(this, "تم تجهيز ${entries.size} ملف — اختر مكان النسخة الاحتياطية", Toast.LENGTH_LONG).show()
-                    pickCreateVaultLocation()
+                    if (entries.isEmpty()) {
+                        Toast.makeText(this, "لا توجد ملفات قابلة للقراءة في هذا النطاق", Toast.LENGTH_LONG).show()
+                    } else {
+                        pendingExportIds = ids.toLongArray()
+                        pendingVaultEntries = entries
+                        Toast.makeText(this, "تم تجهيز ${entries.size - 1} ملف — اختر مكان النسخة الاحتياطية", Toast.LENGTH_LONG).show()
+                        pickCreateVaultLocation()
+                    }
                 }
             } catch (e: Exception) {
-                runOnUiThread {
+                ui {
                     hideProgress()
                     Toast.makeText(this, "فشل تجهيز التصدير: ${e.message}", Toast.LENGTH_LONG).show()
                 }
@@ -1084,16 +1164,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun writeVaultToUri(uri: Uri) {
-        val entries = pendingVaultEntries ?: return
+        val ready = pendingVaultEntries
+        val ids = pendingExportIds?.toList() ?: return
+        pendingVaultEntries = null
+        pendingExportIds = null
         showProgressBar("جارٍ كتابة النسخة الاحتياطية...")
         io.execute {
             try {
+                // بعد إعادة إنشاء الشاشة تُبنى القائمة من جديد
+                val entries = ready ?: buildVaultEntries(ids)
+                if (entries.isEmpty()) throw Exception("لا توجد ملفات للنسخ")
                 val out = contentResolver.openOutputStream(uri, "w")
                 if (out == null) throw Exception("لا يمكن فتح مخرج الكتابة")
                 try {
                     VaultWriter.writeVault(contentResolver, out, entries, object : VaultWriter.ProgressListener {
                         override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
-                            runOnUiThread {
+                            ui {
                                 updateByteProgress(doneBytes, totalBytes, "جارٍ كتابة النسخة الاحتياطية...", currentFile)
                             }
                         }
@@ -1101,12 +1187,14 @@ class MainActivity : AppCompatActivity() {
                 } finally {
                     try { out.close() } catch (ignored: Exception) {}
                 }
-                runOnUiThread {
+                ui {
                     hideProgress()
                     Toast.makeText(this, "تم إنشاء نسخة احتياطية (.fvault) بنجاح", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                runOnUiThread {
+                // لا نترك ملف نسخة فارغاً أو ناقصاً
+                try { DocumentsContract.deleteDocument(contentResolver, uri) } catch (ignored: Exception) {}
+                ui {
                     hideProgress()
                     Toast.makeText(this, "فشل إنشاء النسخة: ${e.message}", Toast.LENGTH_LONG).show()
                 }
@@ -1120,13 +1208,14 @@ class MainActivity : AppCompatActivity() {
             val md = java.security.MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
             var total = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                md.update(buf, 0, n)
-                total += n
+            input.use {
+                while (true) {
+                    val n = it.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                    total += n
+                }
             }
-            input.close()
             android.util.Pair(md.digest(), total)
         } catch (e: Exception) {
             null
@@ -1160,6 +1249,8 @@ class MainActivity : AppCompatActivity() {
         if (base.isEmpty()) base = "book"
         if (base.length > 80) base = base.substring(0, 80)
         val ext = b.format.lowercase().ifEmpty { extensionOf(b.path).lowercase() }
+        // العناوين القديمة قد تحمل الامتداد: لا نكرره
+        if (ext.isNotEmpty() && base.endsWith(".$ext", ignoreCase = true)) base = base.dropLast(ext.length + 1)
         return if (ext.isEmpty()) base else "$base.$ext"
     }
 
@@ -1168,44 +1259,18 @@ class MainActivity : AppCompatActivity() {
     private fun doExportOriginals(scope: Scope) {
         showProgressBar("جارٍ تجهيز الملفات الأصلية...")
         val q = query; val cat = category; val srt = sort
-        val expected = expectedCount(scope)
         io.execute {
             try {
-                val books = ArrayList<Book>()
-                var offset = 0
-                while (true) {
-                    val chunk = store.pageScope(scope, q, cat, srt, offset, 500)
-                    if (chunk.isEmpty()) break
-                    for (b in chunk) {
-                        val ext = b.format.lowercase()
-                        if (ext != "pdf" && ext != "doc" && ext != "docx") continue
-                        val probe = openBookStream(b) ?: continue
-                        try { probe.close() } catch (ignored: Exception) {}
-                        books.add(b)
-                    }
-                    offset += chunk.size
-                    val prepared = books.size
-                    runOnUiThread {
-                        updateCountProgress(prepared, expected, "جارٍ تجهيز الملفات الأصلية... $prepared ملف")
-                    }
-                    if (chunk.size < 500) break
-                }
-                if (books.isEmpty()) {
-                    runOnUiThread {
-                        hideProgress()
-                        Toast.makeText(this, "لا توجد ملفات مدعومة (PDF/DOC/DOCX) قابلة للقراءة في هذا النطاق", Toast.LENGTH_LONG).show()
-                    }
-                    return@execute
-                }
-                runOnUiThread {
+                val ids = idsForScope(scope, q, cat, srt)
+                ui {
                     hideProgress()
-                    pendingOriginalBooks = books
+                    pendingOriginalIds = ids.toLongArray()
                     val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                     intent.addCategory(Intent.CATEGORY_DEFAULT)
                     startActivityForResult(intent, REQUEST_EXPORT_ORIGINALS)
                 }
             } catch (e: Exception) {
-                runOnUiThread {
+                ui {
                     hideProgress()
                     Toast.makeText(this, "فشل تجهيز التصدير: ${e.message}", Toast.LENGTH_LONG).show()
                 }
@@ -1217,13 +1282,15 @@ class MainActivity : AppCompatActivity() {
         "pdf" -> "application/pdf"
         "doc" -> "application/msword"
         "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        else -> "application/octet-stream"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase()) ?: "application/octet-stream"
     }
 
     private fun exportOriginalsToTree(treeUri: Uri) {
-        val books = pendingOriginalBooks ?: return
-        showProgressBar("جارٍ تصدير ${books.size} ملف...")
+        val ids = pendingOriginalIds?.toList() ?: return
+        pendingOriginalIds = null
+        showProgressBar("جارٍ تصدير ${ids.size} ملف...")
         io.execute {
+            val books = booksByIds(ids)
             var ok = 0
             var failed = 0
             var processed = 0
@@ -1241,7 +1308,7 @@ class MainActivity : AppCompatActivity() {
                     processed++
                     if (processed % 10 == 0 || processed == books.size) {
                         val p = processed; val o = ok; val f = failed; val tot = books.size
-                        runOnUiThread {
+                        ui {
                             updateCountProgress(p, tot, "تصدير $p من $tot ملف — ناجح $o فاشل $f")
                         }
                     }
@@ -1276,7 +1343,7 @@ class MainActivity : AppCompatActivity() {
                 failed++
             }
             val okF = ok; val failF = failed
-            runOnUiThread {
+            ui {
                 hideProgress()
                 Toast.makeText(this, if (failF > 0) "تم تصدير $okF ملف (فشل $failF)" else "تم تصدير $okF ملف بنجاح", Toast.LENGTH_LONG).show()
             }
@@ -1352,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
                 processedCount++
                 if (processedCount % 50 == 0 || processedCount == uris.size) {
                     val pc = processedCount; val ins0 = inserted; val skp0 = skipped; val tot0 = uris.size
-                    runOnUiThread {
+                    ui {
                         updateCountProgress(pc, tot0, "استيراد $pc من $tot0 ملف — أُضيف $ins0 (تخطي $skp0)")
                     }
                 }
@@ -1380,7 +1447,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     if (ext !in UnifiedFileDiscovery.supportedExts) { skipped++; continue }
-                    val title = name.substringBeforeLast('.', "")
+                    val title = name.substringBeforeLast('.')
                     batch.add(
                         Book(
                             title = title, author = "", category = "",
@@ -1395,7 +1462,7 @@ class MainActivity : AppCompatActivity() {
             }
             flush()
             val ins = inserted; val skp = skipped
-            runOnUiThread {
+            ui {
                 hideProgress()
                 Toast.makeText(
                     this,
@@ -1417,7 +1484,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 importVaultRestore(uri)
             } catch (e: Exception) {
-                runOnUiThread {
+                ui {
                     hideProgress()
                     Toast.makeText(this, "فشل الاستعادة: ${e.message}", Toast.LENGTH_LONG).show()
                 }
@@ -1428,28 +1495,34 @@ class MainActivity : AppCompatActivity() {
     private fun importVaultRestore(uri: Uri) {
         val targetDir = File(filesDir, "Books/restored_" + System.currentTimeMillis())
         targetDir.mkdirs()
+        val rootPath = targetDir.canonicalPath + File.separator
+        // يمنع مسارات مثل ../ من الكتابة خارج مجلد الاستعادة
+        fun safeFile(entry: VaultEntry): File {
+            val f = File(targetDir, entry.relativePath)
+            if (!f.canonicalPath.startsWith(rootPath)) throw java.io.IOException("مسار غير آمن داخل النسخة")
+            return f
+        }
         val factory = object : VaultReader.OutputFactory {
             override fun openOutput(entry: VaultEntry): java.io.OutputStream {
-                val f = File(targetDir, entry.relativePath)
+                val f = safeFile(entry)
                 f.parentFile?.mkdirs()
                 return FileOutputStream(f)
             }
             override fun discard(entry: VaultEntry) {
-                val f = File(targetDir, entry.relativePath)
-                f.delete()
+                safeFile(entry).delete()
             }
         }
         val filter = object : VaultReader.EntryFilter {
             override fun accept(entry: VaultEntry): Boolean {
                 if (entry.isFolder) return false
-                val ext = extensionOf(entry.relativePath)
-                return ext == "pdf" || ext == "doc" || ext == "docx"
+                if (entry.relativePath == META_NAME) return true
+                return extensionOf(entry.relativePath).lowercase() in UnifiedFileDiscovery.supportedExts
             }
         }
         val collected = ArrayList<VaultEntry>()
         val listener = object : VaultReader.ProgressListener {
             override fun onProgress(doneBytes: Long, totalBytes: Long, currentFile: String?) {
-                runOnUiThread {
+                ui {
                     updateByteProgress(doneBytes, totalBytes, "جارٍ استعادة النسخة الاحتياطية...", currentFile)
                 }
             }
@@ -1457,7 +1530,7 @@ class MainActivity : AppCompatActivity() {
         // يُستدعى من خيط خلفية io؛ openInputStream + restoreAll كلاهما خلفي
         val input = contentResolver.openInputStream(uri)
         if (input == null) {
-            runOnUiThread {
+            ui {
                 hideProgress()
                 Toast.makeText(this, "تعذر فتح ملف النسخة الاحتياطية", Toast.LENGTH_LONG).show()
             }
@@ -1469,36 +1542,45 @@ class MainActivity : AppCompatActivity() {
             restored = VaultReader.restoreAll(input, factory, filter, collected, listener)
         } catch (e: Exception) {
             failure = e
+        } finally {
+            try { input.close() } catch (ignored: Exception) {}
         }
         if (failure == null) {
+            val metaFile = File(targetDir, META_NAME)
+            val meta = try { org.json.JSONObject(metaFile.readText()) } catch (e: Exception) { org.json.JSONObject() }
+            if (metaFile.delete()) restored--
             val batch = ArrayList<Book>()
             for (e in collected) {
                 if (e.isFolder) continue
-                val ext = extensionOf(e.relativePath)
-                if (ext != "pdf" && ext != "doc" && ext != "docx") continue
+                val ext = extensionOf(e.relativePath).lowercase()
+                if (ext !in UnifiedFileDiscovery.supportedExts) continue
                 val f = File(targetDir, e.relativePath)
                 if (!f.exists() || f.length() == 0L) continue
+                val info = meta.optJSONObject(e.relativePath)
+                val fallback = e.relativePath.substringAfterLast('/').substringBeforeLast('.')
                 batch.add(
                     Book(
-                        title = e.relativePath.substringAfterLast('/'),
-                        author = "", category = "",
+                        title = info?.optString("title").orEmpty().ifEmpty { fallback },
+                        author = info?.optString("author").orEmpty(),
+                        category = info?.optString("category").orEmpty(),
                         path = f.absolutePath,
                         format = ext,
                         size = f.length(),
-                        addedAt = System.currentTimeMillis()
+                        addedAt = info?.optLong("addedAt") ?: 0L
                     )
                 )
             }
             if (batch.isNotEmpty()) store.insertBooks(batch)
             val n = restored
-            runOnUiThread {
+            ui {
                 hideProgress()
                 Toast.makeText(this, "تم استعادة $n ملف بنجاح", Toast.LENGTH_LONG).show()
                 resetList()
                 refreshCategories()
             }
         } else {
-            runOnUiThread {
+            targetDir.deleteRecursively()
+            ui {
                 hideProgress()
                 Toast.makeText(this, "فشل الاستعادة: ${failure.message}", Toast.LENGTH_LONG).show()
             }
@@ -1565,12 +1647,6 @@ class MainActivity : AppCompatActivity() {
         dlg.setMessage(message)
     }
 
-    private fun expectedCount(scope: Scope): Int = when (scope) {
-        Scope.All -> currentTotal
-        is Scope.Selected -> scope.ids.size
-        is Scope.FirstN -> scope.count
-    }
-
     // ---------------- Activity results ----------------
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -1635,7 +1711,7 @@ class MainActivity : AppCompatActivity() {
                 io.execute {
                     store.updatePath(targetId, newPath, newFormat)
                     val updated = store.bookById(targetId)
-                    runOnUiThread {
+                    ui {
                         if (updated != null) adapter.updateBook(updated)
                         Toast.makeText(this, "تم ربط الملف بالكتاب بنجاح", Toast.LENGTH_SHORT).show()
                     }
@@ -1653,8 +1729,6 @@ class MainActivity : AppCompatActivity() {
         io.execute {
             var inserted = 0
             try {
-                // إزالة التكرارات الموجودة مسبقاً (نفس العنوان والحجم)
-                store.removeDuplicates()
                 val found = UnifiedFileDiscovery.scanSupportedFiles()
                 val existing = store.allPaths()
                 val newBooks = mutableListOf<Book>()
@@ -1663,16 +1737,19 @@ class MainActivity : AppCompatActivity() {
                     newBooks.add(UnifiedFileDiscovery.toBook(f))
                 }
                 // حذف السجلات الخارجة عن نطاق المسح (الملف حُذف أو نُقل)
-                store.deleteMissingPaths(found.map { it.absolutePath }.toSet())
+                // تعذّر قراءة التخزين (لا إذن/غير مركّب) يعني ألا نحذف شيئاً
+                if (Environment.getExternalStorageDirectory().listFiles() != null) {
+                    store.deleteMissingPaths(found.map { it.absolutePath }.toSet())
+                }
                 if (newBooks.isNotEmpty()) inserted = store.insertBooks(newBooks)
             } catch (e: Exception) {
                 if (!silent) {
-                    runOnUiThread {
+                    ui {
                         Toast.makeText(this@MainActivity, "فشل مسح الهاتف: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }
             }
-            if (!silent) runOnUiThread {
+            if (!silent) ui {
                 hideProgress()
                 if (inserted > 0) {
                     Toast.makeText(
@@ -1691,7 +1768,7 @@ class MainActivity : AppCompatActivity() {
 
     /** يظهر تنبيه طلب الإذن ويفتح إعدادات "جميع الملفات" للتطبيق. */
     private fun showStoragePermissionNeeded() {
-        runOnUiThread {
+        ui {
             android.app.AlertDialog.Builder(this)
                 .setTitle("إذن الوصول إلى الملفات مطلوب")
                 .setMessage("لتتمكن المكتبة من مسح الهاتف وعرض ملفات PDF تلقائياً، يرجى منح الإعداد > التطبيقات > شيعتي فولت > جميع الملفات.")
@@ -1712,5 +1789,6 @@ class MainActivity : AppCompatActivity() {
         const val FILE_PROVIDER_AUTHORITY = "com.shiati.libraryvault.fileprovider"
         const val REQUEST_CREATE_VAULT = 1004
         const val REQUEST_EXPORT_ORIGINALS = 1005
+        private const val META_NAME = "library_metadata.json"
     }
 }
